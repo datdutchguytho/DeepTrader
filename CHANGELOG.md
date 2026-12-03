@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.1 (2026-12-04)
+
+* **Expected growth of stocks** (`equity_premium`: none / fixed / history, `premium_rate`): the
+  models only rank stocks, so the optimiser assumed the average stock earns 0 while cash earns
+  interest, and kept the money in cash whenever the edge was small. Now every stock can be
+  expected to earn the cash rate plus a premium (default 5% a year in the dashboard) or the
+  stocks' own past average; the models' ranking decides which stocks. On the Trade Advisor and
+  the Strategy Backtest; the outlook uses the same growth (not added twice).
+* **Most in cash** (`max_cash`): keep at least a given share invested (the risk limit gives way
+  if needed).
+* Without a fixed fee, trades the optimiser chose are no longer cancelled for a small expected
+  loss (they may be needed for the risk limit or the cash cap). Infeasible "fully invested" with
+  few stocks now invests as much as `max_weight` allows instead of failing.
+* **Chronos / Kronos**: they don't train, they forecast every scored day; the Monitor now shows
+  "test day i of N" with the time left instead of an endless "evaluating". `device: auto`
+  (Mac GPU / CUDA / CPU, with MPS fallback to the CPU), Chronos scores the last 250 days by
+  default. The macOS "MallocStackLogging" message is no longer passed to the jobs; the Hugging
+  Face token warning is explained in the docs (optional; `hf auth login`).
+
 ## 0.6.0 (2026-12-03)
 
 * **Paper trading** (`stockml.portfolio.paper`): follow the Trade Advisor's advice with

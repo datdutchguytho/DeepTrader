@@ -406,3 +406,32 @@ def test_walk_forward_folds_never_look_ahead(tmp_path):
     wf = summary["walk_forward"]
     assert len(wf["folds"]) == 3 and wf["combined"]["n_days"] > summary["test"]["n_days"]
     assert wf["folds"][-1]["rank_ic"] == pytest.approx(summary["test"]["rank_ic"])
+
+
+def test_zero_shot_model_reports_progress(data, tmp_path, monkeypatch):
+    """Chronos does not train: the status must show it forecasting day by day (fake weights here)."""
+    import json
+    import sys
+    import types
+
+    import torch
+
+    class FakePipeline:
+        def predict_quantiles(self, context, prediction_length, quantile_levels):
+            last = torch.nan_to_num(context[:, -1:])
+            return torch.stack([last * 0.99, last, last * 1.01], dim=-1), None
+
+    fake = types.ModuleType("chronos")
+    fake.BaseChronosPipeline = types.SimpleNamespace(from_pretrained=lambda *a, **k: FakePipeline())
+    monkeypatch.setitem(sys.modules, "chronos", fake)
+    from stockml.models.pretrained.chronos_model import ChronosModel
+    from stockml.training.run_logger import RunLogger
+
+    logger = RunLogger(tmp_path / "chronos")
+    model = ChronosModel(device="cpu", max_days=7)
+    model.fit(data, logger)
+    scores = model.predict(data, "test")
+    assert np.isfinite(scores[-7:]).any() and np.isnan(scores[:-7]).all()
+    status = json.loads((tmp_path / "chronos" / "status.json").read_text())
+    assert status["state"] == "training" and status["batches"] == 7 and 0.5 < status["progress"] <= 1.0
+    assert status["batch"] == "test day 6" and status["seconds_left_max"] >= 0

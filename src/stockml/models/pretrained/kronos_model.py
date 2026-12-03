@@ -27,7 +27,7 @@ import pandas as pd
 
 from stockml.data.dataset import MarketData
 from stockml.models.base import Predictor
-from stockml.models.pretrained import days_to_score, wide_prices
+from stockml.models.pretrained import Progress, days_to_score, pick_device, wide_prices
 
 
 class KronosModel(Predictor):
@@ -35,11 +35,12 @@ class KronosModel(Predictor):
 
     def __init__(self, repo_path: str = "external/Kronos", model_id: str = "NeoQuasar/Kronos-small",
                  tokenizer_id: str = "NeoQuasar/Kronos-Tokenizer-base", context_length: int = 400,
-                 device: str = "cpu", sample_count: int = 1, max_days: int | None = 60, batch_size: int = 64, **_):
+                 device: str = "auto", sample_count: int = 1, max_days: int | None = 60, batch_size: int = 64, **_):
         self.repo_path = Path(repo_path)
         self.model_id, self.tokenizer_id = model_id, tokenizer_id
         self.context_length = context_length
-        self.device = device
+        self.device = pick_device(device)
+        self.logger = None
         self.sample_count = sample_count
         self.max_days = max_days
         self.batch_size = max(int(batch_size), 1)
@@ -58,7 +59,8 @@ class KronosModel(Predictor):
             raise ImportError(f"Kronos's code needs a package that is missing ({error}). Run: pip install -e "
                               "\".[pretrained]\"  (or: pip install einops safetensors huggingface_hub)") from error
 
-        logger.status("loading pretrained weights", model_id=self.model_id)
+        self.logger = logger
+        logger.status("loading pretrained weights", model_id=self.model_id, device=self.device)
         try:
             tokenizer = KronosTokenizer.from_pretrained(self.tokenizer_id)
             model = Kronos.from_pretrained(self.model_id)
@@ -74,9 +76,12 @@ class KronosModel(Predictor):
         # NaN = "not scored"; the evaluation skips those days.
         scores = np.full((len(all_days), data.n_stocks), np.nan, dtype=np.float32)
 
+        progress, done = Progress(self.logger, split, len(scored)), 0
         for row, t in enumerate(all_days):
             if t not in scored:
                 continue
+            progress(done)
+            done += 1
             next_date = data.dates[t + 1] if t + 1 < len(data.dates) else data.dates[t] + pd.offsets.BDay()
             start = max(0, t - self.context_length + 1)
 

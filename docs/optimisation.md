@@ -88,6 +88,31 @@ better than others, not whether the market goes up. See *Strategy A* below.
 
 Example: $IC_h = 0.21$, $\sigma = 2\%$ a day, $z = 1.7$ gives $\mu = 0.21 \times 0.02 \times 1.7 \approx 0.73\%$ over the month.
 
+**Expected growth of stocks (`equity_premium`, v0.6.1).** Without it, $\mu$ is the return *relative
+to the average stock*: the average stock is expected to earn 0, while cash earns interest. A stock
+is then only bought when its edge beats the interest rate, so with a weak blend, or one without
+validation skill ($IC_h = 0$), the optimiser keeps the money in cash and misses the market's
+own return. The setting adds a return every stock earns:
+
+$$
+\mu_i = g \cdot h + IC_h\, \sigma_i\, z_i, \qquad
+g = \begin{cases}
+(\text{cash rate} + \text{premium\_rate}) / 252 & \text{fixed} \\
+\text{average daily return of an equal-weight portfolio of the stocks, up to the decision} & \text{history} \\
+0 & \text{none}
+\end{cases}
+$$
+
+The premium above cash has averaged about 3–6% a year over a century (Dimson, Marsh & Staunton);
+5% is the default. *History* is too high for a dataset of today's large companies (the ones that
+failed are missing). The dashboard defaults to *fixed*; configs and the command line default to
+*none* (the old behaviour). In the outlook the growth continues after the holding period, while
+the models' edge is used up.
+
+**Most in cash (`max_cash`).** The share of the money that may stay in cash; $0.05$ = always at
+least 95% invested. If that breaks the risk limit, the limit is dropped and the least risky
+portfolio that is invested enough is chosen.
+
 ### 4. Risk
 
 **Deterministic: a factor model** (`risk.py`, `pca_risk`). From the last 250 days of returns of
@@ -256,6 +281,8 @@ bought and held).
 Ordered roughly by how much they are likely to help, and how easy they are to add here.
 
 ### A. Add the market return (equity premium)
+
+*Done in v0.6.1 as `equity_premium` (with $\beta_i = 1$), see section 3.*
 
 **Idea.** Expected return = market + stock-specific part:
 

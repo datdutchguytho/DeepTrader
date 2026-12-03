@@ -41,6 +41,12 @@ class PortfolioConfig:
                                 "holding period")
     max_weight: float = opt(0.10, "maximum share of the money in one stock when buying")
     allow_cash: bool = opt(True, "allow keeping part of the money in cash")
+    max_cash: float = opt(1.0, "largest share of the money that may stay in cash (1 = any, 0.05 = always at "
+                               "least 95% invested)")
+    equity_premium: str = opt("none", "what stocks earn on average besides the models' edge: none, fixed "
+                                      "(cash rate + premium_rate) or history (the stocks' average so far)",
+                              choices=["none", "fixed", "history"])
+    premium_rate: float = opt(0.05, "equity_premium fixed: expected return of stocks above cash per year")
     cash_interest: str = opt("none", "interest on cash: none, fixed (cash_rate per year) or ecb (the ECB deposit "
                                      "rate of each day, not below 0, as Trade Republic pays)",
                              choices=["none", "fixed", "ecb"])

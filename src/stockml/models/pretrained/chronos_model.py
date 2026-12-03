@@ -21,27 +21,29 @@ import torch
 
 from stockml.data.dataset import MarketData
 from stockml.models.base import Distribution, Predictor
-from stockml.models.pretrained import days_to_score, wide_prices
+from stockml.models.pretrained import Progress, days_to_score, pick_device, wide_prices
 
 
 class ChronosModel(Predictor):
     name = "chronos"
 
     def __init__(self, model_id: str = "amazon/chronos-bolt-small", context_length: int = 256,
-                 device: str = "cpu", max_days: int | None = None, batch_size: int = 256, **_):
+                 device: str = "auto", max_days: int | None = 250, batch_size: int = 256, **_):
         self.model_id = model_id
         self.context_length = context_length
-        self.device = device
+        self.device = pick_device(device)
         self.max_days = max_days
         self.batch_size = max(int(batch_size), 1)
         self.pipeline = None
+        self.logger = None
 
     def fit(self, data: MarketData, logger) -> None:
         try:
             from chronos import BaseChronosPipeline
         except ImportError as error:
             raise ImportError('Chronos is not installed: pip install "chronos-forecasting>=1.4"') from error
-        logger.status("loading pretrained weights", model_id=self.model_id)
+        self.logger = logger
+        logger.status("loading pretrained weights", model_id=self.model_id, device=self.device)
         try:
             self.pipeline = BaseChronosPipeline.from_pretrained(self.model_id, device_map=self.device,
                                                                 dtype=torch.float32)
@@ -60,9 +62,12 @@ class ChronosModel(Predictor):
         scores = np.full((len(all_days), data.n_stocks), np.nan, dtype=np.float32)
         scale = np.full_like(scores, np.nan)
 
+        progress, done = Progress(self.logger, split, len(scored)), 0
         for row, t in enumerate(all_days):
             if t not in scored:
                 continue
+            progress(done)
+            done += 1
             start = max(0, t - self.context_length + 1)
             context = torch.tensor(close[start: t + 1].T, dtype=torch.float32)   # (N, context)
             # Chronos treats NaN as missing values, so late-listing stocks are fine. The first

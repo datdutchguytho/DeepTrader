@@ -134,3 +134,29 @@ def currency_controls(columns, preset: dict, help_home: str, help_cost: str, key
         columns[2].caption(f"Counting in dollars: to count in {missing}, save the exchange rate "
                            f"{fx.pair('USD', missing)} on the Data page (📏 Benchmarks → Yahoo).")
     return home, fx_cost
+
+
+GROWTH_MODES = {"fixed": "cash rate + a fixed premium", "history": "the stocks' own past average",
+                "none": "none: only the models' ranking"}
+
+
+def growth_controls(columns, help_premium: str, help_rate: str, help_cash: str, key: str,
+                    default: str = "fixed") -> tuple[str, float, float]:
+    """Expected market growth and the cash cap: (equity_premium, premium_rate, max_cash).
+
+    Without growth, stocks are expected to earn 0 on average while cash earns interest, so
+    the optimiser stays in cash unless the models' edge beats the interest rate.
+    """
+    mode = columns[0].selectbox("Stocks are expected to grow by", list(GROWTH_MODES), format_func=GROWTH_MODES.get,
+                                index=list(GROWTH_MODES).index(default), key=f"{key}_growth",
+                                help=help_premium + ". The models only rank stocks against each other; without "
+                                     "this the optimiser assumes the average stock earns nothing while cash earns "
+                                     "interest, and keeps your money in cash.")
+    rate = columns[1].number_input("Premium above cash (% per year)", 0.0, 20.0, 5.0, step=0.5,
+                                   key=f"{key}_premium", disabled=mode != "fixed",
+                                   help=help_rate + ". Long-run history: 3-6% a year (Dimson, Marsh & Staunton).") / 100
+    most_cash = columns[2].number_input("Most in cash (%)", 0.0, 100.0, 100.0, step=5.0, key=f"{key}_max_cash",
+                                        help=help_cash + ". 100 = the optimiser may hold any amount of cash; "
+                                             "5 = stay at least 95% invested (the risk limit is relaxed if needed)."
+                                        ) / 100
+    return mode, rate, most_cash

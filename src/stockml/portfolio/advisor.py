@@ -61,6 +61,15 @@ class AdvisorSettings:
                                 "holding period (0.05 = 5% of the money)")
     max_weight: float = opt(0.10, "maximum share of the money in one stock")
     allow_cash: bool = opt(True, "allow keeping part of the money in cash (earns cash_rate, no risk)")
+    max_cash: float = opt(1.0, "largest share of the money that may stay in cash (1 = any, 0.05 = always at "
+                               "least 95% invested); only with allow_cash")
+    equity_premium: str = opt("none", "what stocks earn on average besides the models' edge: none (0: only "
+                                      "the ranking counts, so cash often wins), fixed (cash rate + "
+                                      "premium_rate a year) or history (the stocks' own average return in the "
+                                      "data up to the decision; too high for a list of today's winners)",
+                              choices=["none", "fixed", "history"])
+    premium_rate: float = opt(0.05, "equity_premium fixed: expected return of stocks above cash per year "
+                                    "(0.05 = 5%, about the long-run average)")
     cash_rate: float = opt(0.0, "interest on cash per year (0.025 = 2.5%, e.g. Trade Republic pays the ECB "
                                 "deposit rate)")
     whole_shares: bool = opt(True, "round to whole shares (leftover goes to cash)")
@@ -191,6 +200,8 @@ class Market:
     signal: pd.Series
     notes: list[str]
     locked: np.ndarray | None = None   # True = held outside the dataset (an ETF, ...): never traded
+    premium: float = 0.0               # daily return every stock earns besides the edge (in mu already)
+    horizon: int = 1                   # holding period that mu is for
 
     def __post_init__(self):
         if self.locked is None:
@@ -295,7 +306,17 @@ class Context:
         beta = local.apply(lambda col: col.cov(f)).fillna(0.0) / var_f
         return np.sqrt(np.maximum(vol ** 2 + var_f + 2 * beta * var_f, 1e-10))
 
-    def market(self, date, held: list[str] = ()) -> Market:
+    def premium(self, date, cash_rate: float | None = None) -> float:
+        """Daily return every stock is expected to earn besides the models' edge (equity_premium)."""
+        s = self.s
+        if s.equity_premium == "fixed":
+            cash = s.cash_rate if cash_rate is None else cash_rate
+            return (cash + s.premium_rate) / TRADING_DAYS
+        if s.equity_premium == "history":
+            return market_drift(self.close, date)
+        return 0.0
+
+    def market(self, date, held: list[str] = (), cash_rate: float | None = None) -> Market:
         s, date = self.s, pd.Timestamp(date)
         signal = self.signal.loc[date].dropna()
         price_today = self.close.loc[date]
@@ -342,6 +363,13 @@ class Context:
                 notes.append("the blend showed no skill on the validation period: expected returns are zero, "
                              "so the result is the lowest-risk portfolio")
 
+        premium = self.premium(date, cash_rate)
+        if s.equity_premium != "none":
+            mu = np.asarray(mu, float) + premium * s.horizon_days
+            mu[locked] = premium * s.horizon_days
+            notes.append(f"plus the stocks' expected growth ({s.equity_premium}): {premium * TRADING_DAYS:+.1%} "
+                         f"a year, {premium * s.horizon_days:+.2%} over {s.horizon_days} days")
+
         if self.factorvae and locked.any():
             risk = pca_risk(self.returns, date, tickers, vol, n_factors=10, window=250)
             notes.append("co-movement from 10 PCA factors (FactorVAE has no exposures for the outside holdings)")
@@ -356,7 +384,8 @@ class Context:
             notes.append("co-movement from 10 PCA factors of the last 250 days")
 
         return Market(tickers, price_today.reindex(tickers).to_numpy(float), np.asarray(mu, float),
-                      vol.to_numpy(float), df.to_numpy(float), risk, signal, notes, locked)
+                      vol.to_numpy(float), df.to_numpy(float), risk, signal, notes, locked,
+                      premium if s.equity_premium != "none" else 0.0, s.horizon_days)
 
 
 def build_market(exp_dir: Path, s: AdvisorSettings, date, held: list[str]) -> Market:
@@ -415,7 +444,8 @@ def outlook(market: Market, portfolios: dict[str, "Choice"], capital: float, day
     total = np.zeros((n, len(market.tickers)))
     for t, day in enumerate(daily_shocks(market, days, n, seed), start=1):
         total += day
-        edge = market.mu * min(t, hold_days) / max(hold_days, 1) + drift * t
+        edge = (market.mu - market.premium * market.horizon) * min(t, hold_days) / max(hold_days, 1) \
+            + (market.premium + drift) * t
         for name, c in portfolios.items():
             pnl[name][:, t - 1] = ((total + edge) @ money[name] - c.cost
                                    + max(c.cash, 0.0) * cash_rate * t / TRADING_DAYS)
@@ -442,7 +472,7 @@ def outlook_market(exp_dir: Path, s: "AdvisorSettings", result: dict, holdings: 
         raise ValueError("The stocks differ from the advice's; press Optimise again.")
     return Market(base.tickers, base.price, base.mu, other.vol, other.df, other.risk, base.signal,
                   [n for n in other.notes if n.startswith("volatility") or n.startswith("co-movement")],
-                  base.locked)
+                  base.locked, base.premium, base.horizon)
 
 
 def market_drift(close: pd.DataFrame, date) -> float:
@@ -469,7 +499,13 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
     upper = np.maximum(current, s.max_weight) if keep_bigger else np.full(n, s.max_weight)
     constraints = [w >= 0, w <= upper]
     invested = max(invested, float(current[frozen].sum()))
-    constraints.append(cp.sum(w) <= invested if s.allow_cash else cp.sum(w) == invested)
+    floor = invested * (1 - min(max(s.max_cash, 0.0), 1.0)) if s.allow_cash else invested
+    # few stocks x max_weight, or stocks that must stay as they are, may not reach it: then all one can
+    reachable = float(np.where(frozen, current, upper).sum())
+    floor = min(floor, reachable)
+    constraints.append(cp.sum(w) <= invested)
+    if floor > 0:
+        constraints.append(cp.sum(w) >= floor)
     if frozen.any():
         upper = np.where(frozen, np.maximum(upper, current), upper)
         constraints[1] = w <= upper
@@ -490,8 +526,9 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
     tie_break = 1e-3 * risk                                     # among equal returns, prefer less risk
     problem = cp.Problem(cp.Maximize(gain - tie_break), constraints + [risk <= cap])
     _solve(problem)
-    if w.value is None and frozen.any():
-        # The positions that must stay already break the risk limit: drop the limit, penalise risk instead.
+    if w.value is None and (frozen.any() or floor > 0):
+        # The positions that must stay, or the share that must be invested, break the risk limit:
+        # drop the limit, penalise risk instead (the least risky portfolio that is invested enough).
         problem = cp.Problem(cp.Maximize(gain - risk), constraints)
         _solve(problem)
     if w.value is None:
@@ -570,7 +607,10 @@ class Trader:
             delta = weights - current
             amount = np.abs(delta) * capital
             gain = ((market.mu - cash_return(s)) * delta - cost * np.abs(delta)) * capital
-            drop = (amount > 1e-6) & ~frozen & ((amount < s.min_trade) | (gain < s.fee_per_trade))
+            # without a fixed fee the convex problem already priced every trade (a trade that loses
+            # a little may be needed for the risk limit or the cash cap): only min_trade applies then
+            too_small = gain < s.fee_per_trade if s.fee_per_trade > 0 else np.zeros(len(gain), dtype=bool)
+            drop = (amount > 1e-6) & ~frozen & ((amount < s.min_trade) | too_small)
             if not drop.any():
                 break
             frozen |= drop

@@ -194,7 +194,7 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
                       f"{payout * (1 + cfg.delisting_return):,.0f} ({cfg.delisting_return:+.0%})", flush=True)
         if i % cfg.rebalance_every == 0:
             settings = replace(s, cash_rate=float(rates.loc[date]))
-            market = context.market(date, held=list(shares.index))
+            market = context.market(date, held=list(shares.index), cash_rate=float(rates.loc[date]))
             in_market = shares.reindex(market.tickers).fillna(0.0)
             outside = shares.drop(market.tickers, errors="ignore")   # no forecast that day: keep as is
             scenarios = simulate(market, s.horizon_days, s.scenarios, s.seed + i) \

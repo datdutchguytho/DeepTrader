@@ -286,12 +286,12 @@ _add(ModelSpec("chronos", "Pretrained", "Amazon's time-series foundation model, 
                                                   "amazon/chronos-bolt-small", "amazon/chronos-bolt-base"]),
                    Param("context_length", 256, "Past days of closes each forecast sees.", "Architecture",
                          min=16, max=2048),
-                   Param("max_days", None, "Only score the last N days of each period (0 = all). Scoring "
+                   Param("max_days", 250, "Only score the last N days of each period (0 = all). Scoring "
                          "every day for many stocks is slow on a CPU.", "Prediction", kind="optional_int",
                          min=0, max=5000),
                    Param("batch_size", 256, "Stocks per forward pass. Lower it if memory runs out.",
                          "Prediction", min=1, max=4096),
-                   Param("device", "cpu", "Hardware.", "Prediction", choices=["cpu", "cuda", "mps"])],
+                   Param("device", "auto", "Hardware: auto = the Mac GPU (mps) or an NVIDIA GPU (cuda) if there is one, else the CPU.", "Prediction", choices=["auto", "cpu", "cuda", "mps"])],
                presets={"Quick look (tiny, last year)": {"model_id": "amazon/chronos-bolt-tiny", "max_days": 250},
                         "Default": {}}))
 _add(ModelSpec("kronos", "Pretrained", "Foundation model trained on 12 billion candles, zero-shot.",
@@ -310,7 +310,7 @@ _add(ModelSpec("kronos", "Pretrained", "Foundation model trained on 12 billion c
                          kind="optional_int", min=0, max=5000),
                    Param("batch_size", 64, "Stocks per forward pass. Lower it if the worker is killed for "
                          "lack of memory.", "Prediction", min=1, max=1024),
-                   Param("device", "cpu", "Hardware.", "Prediction", choices=["cpu", "cuda", "mps"]),
+                   Param("device", "auto", "Hardware: auto = the Mac GPU (mps) or an NVIDIA GPU (cuda) if there is one, else the CPU.", "Prediction", choices=["auto", "cpu", "cuda", "mps"]),
                    Param("repo_path", "external/Kronos", "Where Kronos's code was cloned.", "Prediction")],
                presets={"Mini (fast)": {"model_id": "NeoQuasar/Kronos-mini",
                                         "tokenizer_id": "NeoQuasar/Kronos-Tokenizer-2k"},

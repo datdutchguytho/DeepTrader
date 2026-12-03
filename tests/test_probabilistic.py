@@ -621,3 +621,29 @@ def test_paper_trading_follows_the_advice_day_by_day(experiment, tmp_path, monke
     assert bool(log["decisions"]["closed"].iloc[0]) and np.isfinite(log["decisions"]["realised"].iloc[0])
     with pytest.raises(FileExistsError):
         paper.create("p", exp, s, 1)
+
+
+def test_equity_premium_and_cash_cap_keep_money_invested(experiment):
+    """Without expected market growth, interest on cash beats a small edge; the options fix that."""
+    from stockml.portfolio.advisor import AdvisorSettings, advise, outlook
+
+    def invested(**kw):
+        s = AdvisorSettings(models=["reversal"], budget=10_000, horizon_days=5, cash_rate=0.10, **kw)
+        result = advise(experiment, s, {})
+        return result, result["choice_objects"][result["chosen"]]
+
+    _, plain = invested()
+    fixed_result, fixed = invested(equity_premium="fixed", premium_rate=0.05)
+    _, capped = invested(max_cash=0.1)
+    assert plain.weights.sum() < 0.5            # 10% interest: the edge alone never beats cash
+    # cash + 5% premium + edge > cash for every stock the models don't dislike (10 stocks x 10% max here)
+    assert fixed.weights.sum() > plain.weights.sum() + 0.15
+    assert capped.weights.sum() > 0.85          # at most 10% (plus rounding) in cash
+    market = fixed_result["market"]
+    assert market.premium == pytest.approx(0.15 / 252)
+    assert any("expected growth" in n for n in market.notes)
+    # the outlook keeps the growth after the holding period instead of letting it run out
+    long = outlook(market, {"c": fixed}, fixed_result["capital"], days=63, hold_days=5, n=300)["pnl"]["c"]
+    edge_only = market.mu - market.premium * market.horizon
+    expected = (edge_only + market.premium * 63) @ (fixed.weights * fixed_result["capital"]) - fixed.cost
+    assert long[:, -1].mean() == pytest.approx(expected, rel=0.25, abs=60)

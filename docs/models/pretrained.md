@@ -14,6 +14,26 @@ last N days of each split. Unscored days are skipped by the evaluation, so compa
 the same number of days (set the other models' test period to match, or read the
 leaderboard's `n_days`).
 
+## Running them: what to expect
+
+* **They do not train.** After the weights are downloaded and loaded, a zero-shot model
+  forecasts every scored day of the validation and test periods (and the live day) for every
+  stock. That is where the time goes. The Monitor page shows it as "valid day 12" / "test
+  day 40" of N, with an estimate of the time left. There are no training-loss curves.
+* **Scored days**: `max_days` (Chronos 250, Kronos 60) keeps only the last N days of each
+  period. Kronos samples token by token, so it is far slower than Chronos: with 1000 stocks
+  start with a smaller universe or `max_days: 20`.
+* **Device**: `device: auto` (the default) uses the Mac GPU (MPS), an NVIDIA GPU, or the
+  CPU. Operations MPS lacks fall back to the CPU (`PYTORCH_ENABLE_MPS_FALLBACK=1`, set by
+  the dashboard's jobs). Set `device: cpu` if the GPU gives errors.
+* **"You are sending unauthenticated requests to the HF Hub"** is only a warning: the models
+  are public and download without an account. A free Hugging Face token gives higher rate
+  limits and faster downloads: create one at huggingface.co → Settings → Access Tokens, then
+  run `hf auth login` once (or `export HF_TOKEN=hf_...` before starting the dashboard).
+* **"MallocStackLogging: can't turn off malloc stack logging because it was not enabled"**
+  is macOS noise when a process inherits that variable (e.g. started from an IDE); harmless,
+  and the dashboard's jobs no longer pass it on.
+
 ## The maths
 
 Both models are used zero-shot. For each scored day $t$, each stock's last `context_length` days of

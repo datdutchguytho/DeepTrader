@@ -199,6 +199,8 @@ with tab_new:
                                       step=5.0, help=help_of("delisting_return")) / 100
         home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, help_of("home_currency"),
                                                       help_of("fx_cost_bps"), key=f"bt_{broker}")
+        equity_premium, premium_rate, max_cash = ui.growth_controls(
+            st.columns(4), help_of("equity_premium"), help_of("premium_rate"), help_of("max_cash"), "bt")
 
         method = st.radio("Method", ["deterministic", "probabilistic"], horizontal=True, help=help_of("method"),
                           index=0)
@@ -244,6 +246,7 @@ with tab_new:
                 each_model=each_model, rebalance_every=rebalance_every, method=method, budget=budget,
                 cost_bps=cost_bps, fee_per_trade=fee, max_volatility=max_vol, max_cvar=max_cvar,
                 max_weight=max_weight, allow_cash=allow_cash, cash_interest=cash_interest, cash_rate=cash_rate,
+                max_cash=max_cash, equity_premium=equity_premium, premium_rate=premium_rate,
                 home_currency=home_currency, fx_cost_bps=fx_cost, delisting_return=delisting,
                 whole_shares=whole_shares, candidates=int(candidates),
                 vol_model=vol_model if method == "probabilistic" else "",

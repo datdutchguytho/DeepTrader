@@ -162,6 +162,8 @@ whole_shares = c[1].checkbox("Whole shares", True, help=spec["whole_shares"])
 confidence = c[2].checkbox("MC-dropout confidence", False, help=spec["confidence"])
 home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, spec["home_currency"], spec["fx_cost_bps"],
                                               key=f"advisor_{broker}")
+equity_premium, premium_rate, max_cash = ui.growth_controls(st.columns(4), spec["equity_premium"],
+                                                            spec["premium_rate"], spec["max_cash"], "advisor")
 
 # ------------------------------------------------------------ 4 · current holdings --
 st.subheader("4 · Current portfolio (optional)")
@@ -268,7 +270,7 @@ with typed:
 settings = AdvisorSettings(
     models=models, method=method, budget=budget, cost_bps=cost_bps, fee_per_trade=fee, horizon_days=int(horizon),
     max_volatility=max_vol, max_cvar=max_cvar, max_weight=max_weight, allow_cash=allow_cash, cash_rate=cash_rate,
-    whole_shares=whole_shares, candidates=int(candidates),
+    max_cash=max_cash, equity_premium=equity_premium, premium_rate=premium_rate, whole_shares=whole_shares, candidates=int(candidates),
     home_currency=home_currency, fx_cost_bps=fx_cost, vol_model=vol_model, mean_model=mean_model,
     risk_model=risk_model, confidence=confidence, min_trade=min_trade, blend_weights=blend_weights)
 
@@ -349,8 +351,12 @@ risk_source = c[1].selectbox("Risk and tails from", risk_options, key="outlook_r
 drift_modes = {"history": f"the stocks' long-run average ({drift_per_year:+.1%} / year)",
                "none": "none: only the models' edge"}
 c2 = st.columns([5, 4])
+in_advice = getattr(used, "equity_premium", "none") != "none"
+if in_advice:   # the advice's expected returns already include the growth: don't add it twice
+    premium_year = result["market"].premium * 252
+    drift_modes = {"none": f"as in the advice ({used.equity_premium}: {premium_year:+.1%} / year)"}
 drift_mode = c2[0].selectbox("Market growth assumed", list(drift_modes), format_func=drift_modes.get,
-                            key="outlook_drift",
+                            disabled=in_advice, key="outlook_drift_fixed" if in_advice else "outlook_drift",
                             help="The models only rank stocks against each other, so their forecast says nothing "
                                  "about whether the market as a whole goes up. 'Long-run average' adds the "
                                  "average daily return of these stocks in the data (an equal-weight portfolio, "

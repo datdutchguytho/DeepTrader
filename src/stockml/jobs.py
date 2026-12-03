@@ -26,6 +26,12 @@ def launch(args: list[str], log_path: Path) -> int:
         # find stockml even if it was not pip-installed into this Python
         "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "src"), os.environ.get("PYTHONPATH")])),
     }
+    # macOS: an inherited MallocStackLogging variable makes every child print "can't turn off
+    # malloc stack logging because it was not enabled" (harmless noise, e.g. when started from an IDE).
+    for name in ("MallocStackLogging", "MallocStackLoggingNoCompact", "MallocStackLoggingDirectory"):
+        env.pop(name, None)
+    # Mac GPU: run the few PyTorch operations MPS lacks on the CPU instead of failing.
+    env.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     log_path = Path(log_path).resolve()
     with open(log_path, "w") as log:
         process = subprocess.Popen(
