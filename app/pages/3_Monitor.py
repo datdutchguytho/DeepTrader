@@ -6,6 +6,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
+
 from stockml import jobs
 from stockml.dashboard import charts, loaders
 from stockml.dashboard.ui import STAGE_ICONS, page_setup, pick_experiment, show, status_table

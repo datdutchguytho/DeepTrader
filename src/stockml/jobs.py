@@ -13,14 +13,23 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The repository folder (this file is src/stockml/jobs.py).
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def launch(args: list[str], log_path: Path) -> int:
     """Run ``python <args>`` in the background, writing all output to ``log_path``. Returns the PID."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "PYTHONUNBUFFERED": "1"}  # print() reaches the log immediately
+    env = {
+        **os.environ,
+        "PYTHONUNBUFFERED": "1",  # print() reaches the log immediately
+        # find stockml even if it was not pip-installed into this Python
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "src"), os.environ.get("PYTHONPATH")])),
+    }
+    log_path = Path(log_path).resolve()
     with open(log_path, "w") as log:
         process = subprocess.Popen(
-            [sys.executable, *args], stdout=log, stderr=subprocess.STDOUT, env=env,
+            [sys.executable, *args], stdout=log, stderr=subprocess.STDOUT, env=env, cwd=ROOT,
             start_new_session=True,  # its own process group, so "stop" also stops its workers
         )
     return process.pid

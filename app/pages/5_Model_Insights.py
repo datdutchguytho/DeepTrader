@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
+
 from stockml.dashboard import charts, loaders
 from stockml.dashboard.ui import page_setup, pick_experiment, show
 

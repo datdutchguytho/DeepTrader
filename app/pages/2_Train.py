@@ -13,6 +13,8 @@ import pandas as pd
 import streamlit as st
 import yaml
 
+import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
+
 from stockml import jobs
 from stockml.config import (BacktestConfig, DataConfig, TrainConfig, config_from_dict, config_to_yaml,
                             describe, load_config, read_header)

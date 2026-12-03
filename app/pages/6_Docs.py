@@ -4,6 +4,8 @@ from pathlib import Path
 
 import streamlit as st
 
+import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
+
 from stockml.dashboard.ui import page_setup
 
 page_setup("Docs", "📚")

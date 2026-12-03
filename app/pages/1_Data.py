@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
+
 from stockml import jobs
 from stockml.config import SyntheticConfig
 from stockml.dashboard import charts
@@ -39,7 +41,8 @@ def dataset_list() -> None:
         st.info("No datasets yet. Download real prices, upload a CSV or generate a synthetic market "
                 "using the tabs above.")
         return
-    st.dataframe(table.astype(object).where(table.notna(), ""), hide_index=True, width="stretch")
+    # missing values (e.g. a failed download) as empty text; all text keeps Streamlit's table converter happy
+    st.dataframe(table.astype(object).where(table.notna(), "").astype(str), hide_index=True, width="stretch")
     for name in table[table["status"] == "downloading"]["name"]:
         show_download_progress(name)
     for name in table[~table["status"].isin(["ready", "downloading"])]["name"]:
