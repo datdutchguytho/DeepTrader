@@ -7,6 +7,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from stockml.timefmt import format_duration
+
 from stockml.dashboard import loaders
 
 RUNS_DIR = Path("runs")
@@ -58,9 +60,11 @@ def status_table(status: pd.DataFrame) -> None:
     """The per-model progress table used on Home and Monitor (empty cells = not applicable yet)."""
     table = status.copy()
     formats = {"train loss": "{:.4f}", "valid rank IC": "{:+.4f}", "best valid rank IC": "{:+.4f}",
-               "elapsed_s": "{:.0f} s", "left_s": "≤ {:.0f} s"}
+               "elapsed_s": "{}", "left_s": "≤ {}"}
     for column, fmt in formats.items():
-        table[column] = table[column].map(lambda v: "" if pd.isna(v) else fmt.format(v))
+        as_time = column in ("elapsed_s", "left_s")
+        table[column] = table[column].map(lambda v: "" if pd.isna(v) else
+                                          fmt.format(format_duration(v) if as_time else v))
     table["progress"] = table["progress"] * 100
     if not table["error"].any():
         table = table.drop(columns="error")

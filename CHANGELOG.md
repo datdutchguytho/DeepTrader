@@ -2,6 +2,8 @@
 
 ## 0.3.0 (2026-12-03)
 
+* Durations read as 42 s / 6 min 21 s / 2 h 05 min / 1 d 3 h everywhere (Monitor table,
+  leaderboard train time, backtest progress, the training log).
 * **Y-axis switch** on the Monitor page (losses, gradient norm): linear, log, or *zoom on
   validation* (fits the axis to the validation loss). Log works for losses that go to 0 or
   below by showing the distance above the lowest value. Learning rate is always on a log

@@ -210,3 +210,12 @@ def test_y_scale_handles_negative_losses():
     y_scale(fig, "zoom", focus="validation")
     low, high = fig.layout.yaxis.range
     assert 1.0 < low < 1.1 and 1.2 < high < 1.3
+
+
+def test_format_duration():
+    from stockml.timefmt import format_duration
+    assert format_duration(42) == "42 s"
+    assert format_duration(381) == "6 min 21 s"
+    assert format_duration(7500) == "2 h 05 min"
+    assert format_duration(100000) == "1 d 3 h"
+    assert format_duration(None) == "" and format_duration(float("nan")) == ""

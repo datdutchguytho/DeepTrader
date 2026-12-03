@@ -83,7 +83,6 @@ st.dataframe(
         "L/S return (net)": st.column_config.NumberColumn(format="percent"),
         "L/S max drawdown": st.column_config.NumberColumn(format="percent"),
         "Daily turnover": st.column_config.NumberColumn(format="%.2f"),
-        "Train time (s)": st.column_config.NumberColumn(format="%.0f"),
     },
 )
 st.caption(

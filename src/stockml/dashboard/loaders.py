@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from stockml.timefmt import format_duration
+
 
 def list_experiments(runs_dir: str | Path = "runs") -> list[Path]:
     """Experiment folders, newest first (including ones that are still loading data)."""
@@ -105,7 +107,7 @@ def leaderboard(exp_dir: Path, split: str = "test") -> pd.DataFrame:
         if summary and split in summary:
             values = summary[split]
             rows.append({"Model": model, **{label: values.get(key, np.nan) for key, label in columns.items()},
-                         "Train time (s)": summary.get("train_seconds", np.nan)})
+                         "Train time": format_duration(summary.get("train_seconds"))})
     frame = pd.DataFrame(rows)
     return frame.sort_values("Rank IC", ascending=False).reset_index(drop=True) if len(frame) else frame
 

@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from stockml.config import ExperimentConfig, load_config
+from stockml.timefmt import format_duration
 from stockml.data.dataset import MarketData, build_market_data, live_view
 from stockml.evaluation import evaluate, predictions_frame
 from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
@@ -109,7 +110,7 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
             d = test["distribution"]
             line += (f"  | NLL {d['nll']:.3f}, 90% interval holds {d['coverage_90']:.0%}, "
                      f"vol rank IC {d['vol_rank_ic']:+.3f}")
-        print(f"{line}  [{time.time() - started:.0f}s]", flush=True)
+        print(f"{line}  [{format_duration(time.time() - started)}]", flush=True)
     except Exception as error:  # report, so the dashboard can show it
         logger.status("failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
         print(f"  {name:22s} FAILED: {type(error).__name__}: {error}", flush=True)

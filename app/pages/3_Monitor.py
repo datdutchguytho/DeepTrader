@@ -10,6 +10,7 @@ import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 
 from stockml import jobs
 from stockml.dashboard import charts, loaders
+from stockml.timefmt import format_duration
 from stockml.dashboard.ui import STAGE_ICONS, page_setup, pick_experiment, scale_picker, show, status_table
 
 page_setup("Monitor", "📡", "Step 3 of 3: what the experiment is doing right now. Finished models appear "
@@ -34,8 +35,7 @@ STAGE_TEXT = {
 def duration(seconds) -> str:
     if seconds is None or pd.isna(seconds):
         return "–"
-    seconds = int(seconds)
-    return f"{seconds // 3600}h {seconds // 60 % 60:02d}m" if seconds >= 3600 else f"{seconds // 60}m {seconds % 60:02d}s"
+    return format_duration(seconds)
 
 
 @st.fragment(run_every=2)

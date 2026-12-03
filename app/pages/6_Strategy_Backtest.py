@@ -8,6 +8,7 @@ import streamlit as st
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 from stockml import jobs
 from stockml.dashboard import charts, loaders
+from stockml.timefmt import format_duration
 from stockml.data import benchmarks as bench
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
 from stockml.portfolio.backtest import write_progress
@@ -65,7 +66,7 @@ def progress_of(name: str, where: str) -> None:
         label = progress.get("label", "")
         text = ("Preparing: loading forecasts and risk models ..." if state in ("starting", "preparing") else
                 f"**{name}**: decision {done_}/{total}" + (f" ({label})" if label else "")
-                + (f", {progress.get('elapsed', 0):.0f}s" if progress.get("elapsed") else ""))
+                + (f", {format_duration(progress['elapsed'])}" if progress.get("elapsed") else ""))
         st.progress(min(done_ / total, 1.0), text=text)
     with st.expander("Log", expanded=state == "failed"):
         st.code(jobs.tail(out / "run.log", 12) or "starting ...", language=None)
