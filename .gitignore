@@ -9,6 +9,7 @@ __pycache__/
 data/cache/
 data/datasets/
 data/benchmarks/
+data/paper/
 data/isin_map.csv
 runs/
 external/
