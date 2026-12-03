@@ -44,6 +44,42 @@ weights change every day with the inputs.
 * **Data-axis attention**: the learned correlation step. It is the same mechanism as
   iTransformer's, but applied to richer per-stock summaries.
 
+## The maths
+
+**1 · Attention-LSTM per stock.** A feature layer and an LSTM read the window; the last state is the
+query of an attention over the days:
+
+$$
+h_\tau = \operatorname{LSTM}\big(\tanh(W x_{i,\tau} + b)\big), \qquad
+\alpha_\tau = \frac{\exp(h_\tau^\top h_t)}{\sum_{\tau'} \exp(h_{\tau'}^\top h_t)}, \qquad
+c_i = \sum_{\tau=t-L+1}^{t} \alpha_\tau\, h_\tau
+$$
+
+**Context normalisation** across the $d$ hidden units of each stock, with a learned scale $\gamma_i$
+and shift $\delta_i$ per stock (this keeps the stock's identity):
+
+$$
+\hat c_i = \gamma_i \odot \frac{c_i - \operatorname{mean}(c_i)}{\operatorname{sd}(c_i) + 10^{-6}} + \delta_i
+$$
+
+**2 · Multi-level context.** The same kind of attention-LSTM reads the $M$ market features and gives
+$c^{\text{mkt}}$; it is added to every stock with weight $\beta$ (`market_weight`, 0.1):
+
+$$
+h_i = \hat c_i + \beta\, c^{\text{mkt}}
+$$
+
+**3 · Data-axis attention** across stocks, then a residual MLP:
+
+$$
+\tilde h_i = \operatorname{MHA}(h, h, h)_i, \qquad
+h'_i = \tanh\Big(h_i + \operatorname{MLP}\big(h_i + \tilde h_i\big)\Big), \qquad
+s_{i,t} = w^\top \operatorname{dropout}(h'_i) + b
+$$
+
+with $\operatorname{MLP}(v) = W_2 \operatorname{ReLU}(W_1 v + b_1) + b_2$ (4× wider in the middle). The
+Model Insights page shows the $N\times N$ attention and the average $\alpha_\tau$.
+
 ## Differences from the paper
 
 * The paper classifies up/down movements; here it regresses the standardised
@@ -58,7 +94,7 @@ weights change every day with the inputs.
 
 ## Hyper-parameters
 
-`hidden_size` (64), `n_heads` (4), `dropout` (0.1), `market_weight` β (0.1).
+`hidden_size` (64), `n_heads` (4), `dropout` (0.1), `market_weight` $\beta$ (0.1).
 
 ## References
 

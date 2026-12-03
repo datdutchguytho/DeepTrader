@@ -98,7 +98,7 @@ the original paper, and the references.
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,
   LightGBM feature importance.
-* **Docs**: these documents and a table of every setting.
+* **Docs**: every model and all the maths (LaTeX), searchable, with a table of every setting.
 
 ![Results page](docs/images/results.png)
 

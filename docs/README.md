@@ -15,16 +15,24 @@ documented, replicated edge (Gu, Kelly & Xiu, 2020).
 
 | Document | What it covers |
 |---|---|
-| [data.md](data.md) | Which data to use, where to get it, and the traps (survivorship bias, look-ahead) |
-| [evaluation.md](evaluation.md) | Rank IC, ICIR, t-stats, backtests, and how not to fool yourself |
-| [models/baselines.md](models/baselines.md) | Random, historical mean, momentum, reversal |
-| [models/lightgbm.md](models/lightgbm.md) | Gradient-boosted trees: the classical bar to beat |
-| [models/lstm_gru.md](models/lstm_gru.md) | Recurrent networks, Fischer & Krauss style |
-| [models/itransformer.md](models/itransformer.md) | Attention across stocks, one token per stock |
-| [models/dtml.md](models/dtml.md) | Attention-LSTM per stock + market context + attention across stocks |
-| [models/master.md](models/master.md) | Market-guided gating, attention over time *and* across stocks |
-| [models/cross_attention.md](models/cross_attention.md) | The "history of many stocks -> one target" design, with its ablation |
-| [models/pretrained.md](models/pretrained.md) | Kronos, Chronos, TimesFM, Moirai and published reference numbers |
+| [Data](data.md) | Which data to use, where to get it, and the traps (survivorship bias, look-ahead) |
+| [Scores, ranks and blends](scores.md) | **The maths**: features, losses, scores, IC, rank z-scores, blending, expected returns |
+| [Evaluation](evaluation.md) | Rank IC, ICIR, t-stats, backtests, distribution scores, and how not to fool yourself |
+| [Strategy Backtest](portfolio.md) | The Strategy Backtest: how the advice would have done, in money |
+| [Trade Advisor](optimiser.md) | The Trade Advisor: what to buy and sell now; importing your holdings |
+| [How the portfolio is optimised](optimisation.md) | **The maths** of the optimiser, and other strategies worth trying |
+| [All models at a glance](models/overview.md) | All 18 models at a glance |
+| [Baselines](models/baselines.md) | Random, historical mean, momentum, reversal |
+| [LightGBM](models/lightgbm.md) | Gradient-boosted trees: the classical bar to beat |
+| [LSTM and GRU](models/lstm_gru.md) | Recurrent networks, Fischer & Krauss style |
+| [iTransformer](models/itransformer.md) | Attention across stocks, one token per stock |
+| [DTML](models/dtml.md) | Attention-LSTM per stock + market context + attention across stocks |
+| [MASTER](models/master.md) | Market-guided gating, attention over time *and* across stocks |
+| [Cross-stock attention](models/cross_attention.md) | The "history of many stocks -> one target" design, with its ablation |
+| [Pretrained: Chronos and Kronos](models/pretrained.md) | Kronos, Chronos, TimesFM, Moirai and published reference numbers |
+| [Student-t GRU (gru_t)](models/gru_t.md) | A GRU that forecasts a whole Student-t distribution |
+| [FactorVAE](models/factorvae.md) | A learned factor model: returns, risk and correlations |
+| [Volatility: EWMA and GARCH](models/volatility.md) | EWMA and GARCH: the classical risk forecasts |
 
 ## The shared pipeline (what every model gets)
 
@@ -43,7 +51,7 @@ prices (date, ticker, OHLCV)
   Validation is used for early stopping only; the test period is touched once.
 * All neural models share one training loop (`src/stockml/training/trainer.py`):
   AdamW, masked MSE (or IC) loss, gradient clipping, learning-rate halving on
-  plateaus, early stopping on validation rank IC.
+  plateaus, early stopping on validation rank IC. The formulas are in [Scores, ranks and blends](scores.md).
 
 ## Code map
 

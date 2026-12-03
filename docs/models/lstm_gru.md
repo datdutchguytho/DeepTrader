@@ -16,8 +16,49 @@ for every stock separately (same weights for all stocks):
   that decide what to write, keep and read at each step (Hochreiter & Schmidhuber, 1997).
 * A **GRU** merges these into two gates (update, reset): fewer parameters, often
   equally good on short sequences (Cho et al., 2014).
-* Shapes: input `(B, N, L, F)` is reshaped to `(B·N, L, F)`, so every stock-day is a
+* Shapes: input $(B, N, L, F)$ is reshaped to $(B \cdot N, L, F)$, so every stock-day is a
   training sample; the hidden state after the last day is mapped to a score.
+
+## The maths
+
+Every stock is processed separately with the same weights. With $x_\tau \in \mathbb R^F$ the
+stock's features on day $\tau = t-L+1,\dots,t$, $\sigma$ the logistic function and $\odot$ the
+element-wise product:
+
+**LSTM** (Hochreiter & Schmidhuber, 1997)
+
+$$
+\begin{aligned}
+f_\tau &= \sigma(W_f x_\tau + U_f h_{\tau-1} + b_f) &&\text{forget gate}\\
+i_\tau &= \sigma(W_i x_\tau + U_i h_{\tau-1} + b_i) &&\text{input gate}\\
+o_\tau &= \sigma(W_o x_\tau + U_o h_{\tau-1} + b_o) &&\text{output gate}\\
+\tilde c_\tau &= \tanh(W_c x_\tau + U_c h_{\tau-1} + b_c) &&\text{candidate memory}\\
+c_\tau &= f_\tau \odot c_{\tau-1} + i_\tau \odot \tilde c_\tau &&\text{memory}\\
+h_\tau &= o_\tau \odot \tanh(c_\tau) &&\text{hidden state}
+\end{aligned}
+$$
+
+**GRU** (Cho et al., 2014)
+
+$$
+\begin{aligned}
+u_\tau &= \sigma(W_u x_\tau + U_u h_{\tau-1} + b_u) &&\text{update gate}\\
+g_\tau &= \sigma(W_g x_\tau + U_g h_{\tau-1} + b_g) &&\text{reset gate}\\
+\tilde h_\tau &= \tanh\big(W_h x_\tau + U_h (g_\tau \odot h_{\tau-1}) + b_h\big)\\
+h_\tau &= (1-u_\tau) \odot h_{\tau-1} + u_\tau \odot \tilde h_\tau
+\end{aligned}
+$$
+
+**Score**: the hidden state after the last day, through dropout and a linear layer,
+
+$$
+s_{i,t} = w^\top \operatorname{dropout}(h_t) + b
+$$
+
+trained with the shared MSE (or IC) loss on the standardised next-day return. With
+`num_layers` $> 1$, the hidden states of one layer are the inputs $x_\tau$ of the next, with dropout
+in between. Parameters per layer: $4(FH + H^2 + H)$ (LSTM) or $3(FH + H^2 + H)$ (GRU) for $H$ hidden units
+(PyTorch adds a second bias, so slightly more).
 
 ## The reference study: Fischer & Krauss (2018)
 

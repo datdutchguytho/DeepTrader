@@ -34,6 +34,56 @@ stock N window (L × F) ─► GRU ─► h_N ─┘          [LayerNorm → fee
   stock *i*'s prediction draws on each other stock. The Model Insights page plots it,
   and on synthetic data marks the true leader → follower links.
 
+## The maths
+
+**1 · Encode each stock** with a shared GRU (equations in [LSTM and GRU](lstm_gru.md)) over its
+$L$ days of features, and add a learned identity vector $e_i \in \mathbb R^d$:
+
+$$
+h^{(0)}_i = \operatorname{GRU}\big(x_{i,t-L+1}, \dots, x_{i,t}\big) + e_i \qquad (d = \texttt{hidden\_size})
+$$
+
+**2 · Attention across stocks.** Stack the $N$ vectors as rows of $H \in \mathbb R^{N\times d}$. One
+attention head $a$ with $d_a = d / n_{\text{heads}}$ computes
+
+$$
+Q = H W^Q_a,\quad K = H W^K_a,\quad V = H W^V_a, \qquad
+A_a = \operatorname{softmax}\!\Big(\frac{Q K^\top}{\sqrt{d_a}}\Big) \in \mathbb R^{N \times N}
+$$
+
+$A_{a,ij}$ is how much stock $i$ draws on stock $j$; each row sums to 1, and stocks without data that
+day get weight 0 (padding mask). The heads' outputs $A_a V$ are concatenated and mixed by $W^O$:
+
+$$
+\operatorname{MHA}(H) = \big[A_1V_1, \dots, A_{n_h}V_{n_h}\big]\, W^O
+$$
+
+Each of the $K$ (`n_layers`) blocks is a pre-norm Transformer block:
+
+$$
+\begin{aligned}
+H' &= H + \operatorname{dropout}\big(\operatorname{MHA}(\operatorname{LN}(H))\big)\\
+H'' &= H' + \operatorname{dropout}\Big(W_2\, \operatorname{dropout}\big(\operatorname{GELU}(W_1 \operatorname{LN}(H') + b_1)\big) + b_2\Big)
+\end{aligned}
+$$
+
+with LayerNorm $\operatorname{LN}$ and a feed-forward network twice as wide as $d$.
+
+**3 · Score** every stock from its updated vector:
+
+$$
+s_{i,t} = w^\top \operatorname{LN}\big(h^{(K)}_i\big) + b
+$$
+
+The Model Insights heatmap shows $\bar A = \frac{1}{n_h}\sum_a A_a$ of the last block.
+
+**Ablation.** `cross_attention_off` skips step 2: $s_{i,t} = w^\top \operatorname{LN}(h^{(0)}_i) + b$.
+Same encoder, same embedding, same training; the difference between the two is the value of
+looking across stocks.
+
+**Cost.** The attention matrix has $N^2$ entries per head and day: memory grows like
+$B \cdot n_h \cdot N^2$ (batch size $B$). The Train page warns when this gets large.
+
 ## Design decisions and why
 
 1. **Every stock is a target, not just one.** Training on one target stock gives about

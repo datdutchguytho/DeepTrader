@@ -43,7 +43,7 @@ find *nothing* beyond the reversal effect: that is a good test for leakage bugs.
 
 The importer reads the zip in two passes (low memory) and keeps the `top` stocks by
 **median daily dollar volume over the first year** of the chosen period, among stocks
-trading above `min_price` ($5). Measuring liquidity only in that first year means the
+trading above `min_price` (5 dollars). Measuring liquidity only in that first year means the
 selection uses no future information. Stocks that list later are not included, and
 Stooq mostly lacks delisted companies, so survivorship bias remains. One-day moves
 above 60% are reported in the import log: they can be real or unadjusted splits.

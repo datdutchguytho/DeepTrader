@@ -2,6 +2,19 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Docs page rebuilt**: grouped navigation (Start, Using the lab, The maths, Models), search
+  across all documents, an *On this page* contents list, buttons for links between documents,
+  images, shareable links (`/Docs?doc=models-master`), download as Markdown.
+* **The maths in LaTeX**: new *Scores, ranks and blends* (features, standardisation, losses,
+  each model's score, IC / rank IC / ICIR / t-stat, ranking backtest, rank z-scores,
+  confidence, blending, automatic selection, Grinold's rule) and *All models at a glance*;
+  every model document has a *The maths* section (LSTM/GRU gates, attention, iTransformer,
+  DTML, MASTER, FactorVAE, Student-t GRU, boosting, EWMA/GARCH, Chronos/Kronos); evaluation,
+  backtest and advisor formulas converted to LaTeX. Rendering is checked in a browser and by
+  `test_docs_parse_for_the_dashboard`.
+* Fix: the Train-page check no longer claims dropout does nothing in a one-layer LSTM/GRU (the
+  output layer has dropout too). The `momentum` description now says 20 days (what it uses).
+
 * **Import from Trade Republic** (Trade Advisor → Current portfolio): the official
   transaction export (CSV, or the same table as Excel) becomes positions (bought − sold per
   ISIN). Other brokers' files work if they have an ISIN/ticker and a quantity column; a plain

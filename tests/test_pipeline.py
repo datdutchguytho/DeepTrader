@@ -250,3 +250,37 @@ def test_advice_flags_bad_settings_and_fixes_them():
     cfg.models["master"]["d_model"] = fixes["models"]["master"]["d_model"]
     cfg.train.patience = fixes["train"]["patience"]
     assert not [a for a in check(cfg, 50, 1500) if a.level == "error" and a.topic == "master"]
+
+
+def test_docs_parse_for_the_dashboard(tmp_path):
+    """Every document parses; maths is balanced; links to other docs and images are resolved."""
+    import re
+
+    from stockml.dashboard import docs as library
+
+    found = library.documents()
+    assert {"scores", "optimisation", "models-overview", "models-master"} <= {d.slug for d in found}
+    for doc in found:
+        parsed = library.parse(doc.path)
+        assert parsed.headings and parsed.headings[0].level == 1, doc.path
+        anchors = [h.anchor for h in parsed.headings]
+        assert len(anchors) == len(set(anchors))
+        text = doc.path.read_text()
+        prose = re.sub(r"```.*?```", "", text, flags=re.S)
+        prose = re.sub(r"`[^`]*`", "", prose)
+        assert prose.count("$$") % 2 == 0, f"unbalanced $$ in {doc.path}"
+        assert prose.replace("$$", "").count("$") % 2 == 0, f"unbalanced $ in {doc.path}"
+        for _, target, _ in parsed.links:
+            assert target.exists(), f"{doc.path} links to missing {target}"
+
+    page = tmp_path / "docs" / "page.md"
+    page.parent.mkdir()
+    (tmp_path / "docs" / "other.md").write_text("# Other\n")
+    page.write_text("# Title\n\nSee [the other](other.md#part) and [web](https://x.org).\n\n"
+                    "```bash\n# not a heading\n```\n\n![a chart](img.png)\n\n## Part $x$\n## Part $y$\n")
+    parsed = library.parse(page)
+    assert [b.kind for b in parsed.blocks] == ["heading", "text", "image", "heading", "heading"]
+    assert "**the other** ↗" in parsed.blocks[1].text and "https://x.org" in parsed.blocks[1].text
+    assert parsed.links[0][1].resolve() == (tmp_path / "docs" / "other.md").resolve()
+    assert [h.anchor for h in parsed.headings] == ["title", "part", "part-2"]
+    assert library.search(library.documents(), "Grinold")

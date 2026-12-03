@@ -10,9 +10,7 @@ useful about risk.
 
 ## EWMA (RiskMetrics, 1996)
 
-```
-σ²_t = λ · σ²_{t-1} + (1 − λ) · r²_{t-1}        λ = 0.94 (J.P. Morgan's daily value)
-```
+$\sigma^2_t = \lambda\,\sigma^2_{t-1} + (1-\lambda)\, r^2_{t-1}$ with $\lambda = 0.94$ (J.P. Morgan's daily value).
 
 * One line, no fitting: yesterday's variance, nudged towards yesterday's squared return.
 * Tails: returns divided by σ are fitted with a Student-t on the training period
@@ -20,11 +18,9 @@ useful about risk.
 
 ## GARCH(1,1) with Student-t shocks (Bollerslev, 1986)
 
-```
-σ²_t = ω + α · r²_{t-1} + β · σ²_{t-1}
-```
+$\sigma^2_t = \omega + \alpha\, \varepsilon^2_{t-1} + \beta\, \sigma^2_{t-1}$, with $\varepsilon$ the return minus its mean.
 
-* Unlike EWMA, the variance reverts to a long-run level ω / (1 − α − β).
+* Unlike EWMA, the variance reverts to a long-run level $\omega / (1 - \alpha - \beta)$.
 * Fitted **per stock** on the training period with the `arch` package (maximum
   likelihood); the parameters are then frozen and the filter is run forward through
   validation and test, so there is no look-ahead.
@@ -33,11 +29,51 @@ useful about risk.
 
 ## What they score
 
-The ranking metrics (rank IC, backtest) need a score. Both models use **−σ**: low
+The ranking metrics (rank IC, backtest) need a score. Both models use $-\sigma$: low
 predicted volatility = high score. This is the *low-volatility anomaly* (Ang et al.,
 2006; Frazzini & Pedersen, 2014): low-risk stocks have historically earned about as
 much as high-risk ones. Do not expect a large IC; the point of these models is the
 distribution, scored on the **Distributions** page.
+
+## The maths
+
+Let $r_{i,t}$ be the return from $t-1$ to $t$ and $\sigma^2_{i,t}$ the variance **forecast for the
+return from $t$ to $t+1$**, known at the close of $t$.
+
+**EWMA** (RiskMetrics), started at the training-period variance:
+
+$$
+\sigma^2_{i,t} = \lambda\, \sigma^2_{i,t-1} + (1-\lambda)\, r_{i,t}^2, \qquad \lambda = 0.94
+$$
+
+A day without a price keeps the previous forecast. The weights of past squared returns decay like
+$(1-\lambda)\lambda^k$: half-life $\ln 2 / -\ln\lambda \approx 11$ days.
+
+**GARCH(1,1)-t** per stock, fitted by maximum likelihood on the training period (returns in percent):
+
+$$
+r_{i,t} = \mu_i + \varepsilon_{i,t}, \qquad
+\sigma^2_{i,t} = \omega_i + \alpha_i\, \varepsilon_{i,t}^2 + \beta_i\, \sigma^2_{i,t-1}, \qquad
+\varepsilon_{i,t+1} = \sigma_{i,t}\, \eta_{i,t+1}, \quad \eta \sim t_{\nu_i}\text{ (unit variance)}
+$$
+
+with $\omega_i > 0$, $\alpha_i, \beta_i \ge 0$ and $\alpha_i + \beta_i < 1$, so the variance reverts to
+$\bar\sigma^2_i = \omega_i / (1 - \alpha_i - \beta_i)$. A missing day uses the expected value
+$\mathbb E[\varepsilon^2] = \sigma^2$: $\sigma^2_{i,t} = \omega_i + (\alpha_i + \beta_i)\sigma^2_{i,t-1}$.
+Stocks with fewer than 250 training days, or a fit that breaks these conditions, keep EWMA.
+
+**Tails.** For EWMA, one tail parameter $\nu$ for all stocks maximises the Student-t likelihood of the
+training returns divided by their forecast volatility; GARCH has its own $\nu_i$ per stock. A Student-t
+with standard deviation $\sigma$ has scale $\sigma\sqrt{(\nu-2)/\nu}$.
+
+**Forecast and score.**
+
+$$
+r_{i,t+1} \sim \mu_i + \sigma_{i,t}\sqrt{\tfrac{\nu-2}{\nu}}\; t_\nu, \qquad
+s_{i,t} = -\sigma_{i,t}
+$$
+
+(EWMA: $\mu_i = 0$; $\sigma_{i,t} \ge 0.1\%$ a day.)
 
 ## References
 

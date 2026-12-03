@@ -21,7 +21,7 @@ past returns / FactorVAE ─────────────► 3 risk model
   different score scales comparable and ignore outliers.
 * Optional **confidence**: with MC dropout (`training.mc_dropout_samples > 0`) each score
   has a standard deviation; scores the model is unsure about are shrunk by
-  `1 / (1 + (sd / typical sd)²)`.
+  $1 / \big(1 + (u / \operatorname{sd}_t(s))^2\big)$, with $u$ the MC-dropout spread.
 * The z-scores are averaged across models; optional exponential smoothing over days
   (`smoothing_halflife`) reduces trading.
 
@@ -43,15 +43,16 @@ On the Trade Advisor page, the *✨ Choose automatically* button does the same.
 
 ## 2 · Expected returns: Grinold's rule
 
-```
-expected return_i = IC × volatility_i × z_i
-```
+$$
+\mu_i = IC_h \cdot \sigma_i \cdot z_i, \qquad IC_h = \max\Big(0, \sum_{k=0}^{h-1} IC(k)\Big)
+$$
 
 Grinold & Kahn's "alpha = IC × volatility × score": a signal with a rank IC of 0.03 earns
-on average 0.03 standard deviations per unit of score. The IC is the blend's rank IC on
-the **validation** period (clipped to [0, 0.2]); if it is ≤ 0, expected returns are zero
-and the optimiser builds the minimum-risk portfolio. Volatility is the 60-day realised
-volatility or, with `vol_source`, a distribution model's forecast (e.g. `garch`).
+on average 0.03 standard deviations per unit of score. $IC_h$ is the blend's rank IC summed over
+the holding period of $h$ days, measured on the **validation** period; if it is $\le 0$, expected
+returns are zero and the optimiser builds the minimum-risk portfolio. $\sigma_i$ is the 60-day
+realised volatility or a distribution model's forecast (e.g. `garch`). Details in
+[Scores, ranks and blends](scores.md) and [How the portfolio is optimised](optimisation.md).
 
 ## 3 · Risk model (`risk.py`)
 
@@ -59,9 +60,12 @@ The optimiser needs the covariance between all pairs of stocks. With 1000 stocks
 500 000 numbers, far too many to estimate from a few hundred days. A **factor model**
 needs far fewer:
 
-```
-covariance = B Fᵀ F Bᵀ + diag(specific variance)
-```
+$$
+\Sigma = B B^\top + \operatorname{diag}(d)
+$$
+
+with $B \in \mathbb R^{N \times K}$ the exposures of the stocks to $K$ factors and $d$ their specific variances:
+$NK + N$ numbers instead of $N(N+1)/2$.
 
 * `pca` (default): the `n_factors` main components of the last `risk_window` days of
   returns (shrinks noise like Ledoit & Wolf, 2004, but scales to many stocks).
@@ -82,11 +86,15 @@ On each rebalance day *d*:
    of the distribution models (probabilistic).
 3. Solve, starting from the current holdings:
 
-   ```
-   deterministic:  maximise  expected gain − proportional costs   subject to  volatility ≤ max_volatility
-   probabilistic:  maximise  expected gain − proportional costs   subject to  CVaR 5% ≤ max_cvar
-   always:         0 ≤ w ≤ max_weight,  Σw ≤ 1 (rest is cash, if allowed)
-   ```
+   $$
+   \max_{w}\; (\mu - r_{\text{cash}})^\top w - c\,\lVert w - w_{\text{now}}\rVert_1
+   \quad \text{s.t.} \quad
+   \begin{cases}
+   \sqrt{w^\top \Sigma w} \le \texttt{max\_volatility} & \text{deterministic}\\
+   \operatorname{CVaR}_{5\%}(w) \le \texttt{max\_cvar} & \text{probabilistic}\\
+   0 \le w_i \le \texttt{max\_weight}, \;\; \textstyle\sum_i w_i \le 1 & \text{always (rest is cash)}
+   \end{cases}
+   $$
 
 4. **Fixed fees**: trades whose expected gain is smaller than the fee (or than `min_trade`)
    are dropped and the problem is solved again, so small adjustments are not made.
@@ -102,7 +110,7 @@ month, which the expected returns take into account (the IC over the holding per
 measured on the validation period). On `probabilistic.yaml`, last year, 10,000 budget,
 €1 fee: daily 10,000 → 10,624 (costs 365), monthly 10,000 → 9,374 (costs 178).
 The CVaR limit is for the whole holding period, so raise it for longer periods
-(roughly × √days: 4% weekly ≈ 8% monthly).
+(roughly $\times\sqrt{\text{days}}$: 4% weekly ≈ 8% monthly).
 
 ## Backtest (`backtest.py`)
 
@@ -138,7 +146,7 @@ same timing as the portfolio: the return on day *d* is from the close of *d* to 
 |---|---|
 | excess return | portfolio − benchmark, per year |
 | beta | how much the portfolio moves when the benchmark moves 1% |
-| alpha | return per year not explained by beta × benchmark |
+| alpha | return per year not explained by $\beta \times$ benchmark |
 | tracking error | volatility of the difference |
 | information ratio | excess return / tracking error (≈ the Sharpe ratio of beating the index) |
 | up / down capture | share of the benchmark's up (down) days' return the portfolio got |

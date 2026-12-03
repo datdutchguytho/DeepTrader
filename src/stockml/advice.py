@@ -191,9 +191,6 @@ def check(cfg: ExperimentConfig, n_stocks: int | None, n_days: int | None) -> li
         if drop is not None and float(drop) >= 0.5:
             out.append(Advice("warning", model, f"dropout = {drop} is very high; 0.1-0.3 is usual.",
                               fix={"models": {model: {"dropout": 0.2}}}))
-        if model in ("lstm", "gru") and drop and int(value.get("num_layers") or 1) == 1:
-            out.append(Advice("tip", model, "dropout has no effect with num_layers = 1 (PyTorch applies it "
-                              "between layers)."))
         size_name = SIZE_PARAM.get(model, "hidden_size")
         size = value.get(size_name)
         if model in NEURAL and size and n_days and n_stocks:

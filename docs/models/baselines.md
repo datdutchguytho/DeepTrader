@@ -13,6 +13,25 @@ which computes one average per stock).
 | `momentum` | `ret_20` (return over the last 20 days) | Winners keep winning (Jegadeesh & Titman, 1993). Classic momentum uses 12-month returns skipping the last month; at a 1-day horizon short-term momentum is usually *negative*, which is why it often loses here. |
 | `reversal` | `−ret_5` (minus the 5-day return) | Short-term losers bounce back (Jegadeesh, 1990; Lehmann, 1990). Fischer & Krauss (2018) found that much of their LSTM's profit was explained by this one rule. If a deep model does not beat `reversal`, it has probably just re-learned it. |
 
+## The maths
+
+With $\tilde x$ the cross-sectionally standardised features (see
+[Scores, ranks and blends](../scores.md)), the scores are:
+
+$$
+\begin{aligned}
+s^{\text{random}}_{i,t} &\sim \mathcal N(0, 1) \\
+s^{\text{historical\_mean}}_{i,t} &= \frac{1}{\lvert\mathcal D_{\text{train}}(i)\rvert}\sum_{u \in \mathcal D_{\text{train}}(i)} r_{i,u+1} \\
+s^{\text{momentum}}_{i,t} &= \tilde x^{\,\text{ret}_{20}}_{i,t}, \qquad \text{ret}_{20} = \ln P_{i,t} - \ln P_{i,t-20} \\
+s^{\text{reversal}}_{i,t} &= -\,\tilde x^{\,\text{ret}_{5}}_{i,t}, \qquad \text{ret}_{5} = \ln P_{i,t} - \ln P_{i,t-5}
+\end{aligned}
+$$
+
+$\mathcal D_{\text{train}}(i)$ are the training days on which stock $i$ has a price. Nothing else is
+fitted. `random`'s rank IC has mean 0 and standard deviation $\approx 1/\sqrt{N}$ per day, so its
+confidence interval shows how big a "lucky" IC can be for your number of stocks and days.
+A slower momentum: `momentum: {feature: ret_60}`.
+
 ## Reading the results
 
 * On the **synthetic** market, `reversal` captures the planted reversal effect; only

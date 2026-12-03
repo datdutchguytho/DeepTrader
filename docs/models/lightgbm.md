@@ -15,11 +15,39 @@ one row per (day, stock):
   predicted standardised next-day return
 ```
 
-* **Boosting**: tree k is fit to the residuals of trees 1…k−1, with a small learning
+* **Boosting**: tree $k$ is fit to the residuals of trees $1 \dots k-1$, with a small learning
   rate (0.02) so each tree contributes a little.
 * **Regularisation**: at least 200 rows per leaf, 80% feature and row subsampling,
   L2 penalty. Financial data is noisy, so leaves must average many observations.
 * **Early stopping** on validation loss (50 rounds without improvement).
+
+## The maths
+
+**Inputs.** One row per stock and day: the 9 standardised features at lags $\ell \in \{0,1,2,4,9\}$,
+
+$$
+\mathbf v_{i,t} = \big[\tilde x_{i,t},\, \tilde x_{i,t-1},\, \tilde x_{i,t-2},\, \tilde x_{i,t-4},\, \tilde x_{i,t-9}\big] \in \mathbb R^{45},
+\qquad \text{target } y_{i,t}
+$$
+
+**Boosting.** The prediction is a sum of regression trees $f_k$, each fit to what the previous ones
+got wrong, scaled by the learning rate $\eta = 0.02$:
+
+$$
+F_K(\mathbf v) = \sum_{k=1}^{K} \eta\, f_k(\mathbf v), \qquad
+f_k = \arg\min_f \sum_{(i,t)} \big(y_{i,t} - F_{k-1}(\mathbf v_{i,t}) - f(\mathbf v_{i,t})\big)^2 + \lambda \sum_{\text{leaves}} w_\ell^2
+$$
+
+For squared error, the residual $y - F_{k-1}$ is the negative gradient, hence "gradient boosting".
+Each tree has at most 31 leaves with at least 200 rows each; a leaf's value is the shrunk average
+$w_\ell = \sum_{\ell} g / (n_\ell + \lambda)$ of the residuals $g$ in it ($\lambda$ = `lambda_l2` = 1).
+Each tree sees a random 80% of the rows and 80% of the columns.
+
+**Stopping.** $K$ is the round with the lowest validation MSE (at most 1000, stop after 50 rounds
+without improvement). **Score**: $s_{i,t} = F_K(\mathbf v_{i,t})$.
+
+**Feature importance** (Model Insights) is the total reduction of the loss by all splits on a column
+("gain").
 
 ## Why it is here
 

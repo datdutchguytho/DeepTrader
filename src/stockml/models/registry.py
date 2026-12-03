@@ -54,7 +54,7 @@ ALL_MODELS = [*OTHER_PREDICTORS, *NEURAL_NETS]
 DESCRIPTIONS: dict[str, str] = {
     "random": "baseline: random scores. Everything should beat this",
     "historical_mean": "baseline: each stock's average past return",
-    "momentum": "baseline: last 12 months' winners keep winning (skipping the last month)",
+    "momentum": "baseline: last month's (20 days') winners keep winning",
     "reversal": "baseline: yesterday's losers bounce back. The classic daily effect",
     "lightgbm": "gradient-boosted trees on hand-made features. Strong, fast, no GPU",
     "lstm": "recurrent network, one stock at a time (Fischer & Krauss 2018)",

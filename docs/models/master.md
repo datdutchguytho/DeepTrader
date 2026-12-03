@@ -29,13 +29,52 @@ stock features x (N × L × F) × α
 ```
 
 * **Gating** multiplies each feature by a weight chosen by today's market features;
-  the ×F keeps the average weight at 1. The temperature (5) keeps weights from
+  the factor $F$ keeps the average weight at 1. The temperature (5) keeps weights from
   becoming too extreme.
 * **Intra-stock** first: each day's vector of a stock then summarises that stock's
   recent past, so the following inter-stock step can link "B several days ago" to
   "A today" (cross-time correlation).
 * **Inter-stock** at every day of the window, not only the last one.
 * **Temporal aggregation** uses the latest day as the query to pool the window.
+
+## The maths
+
+**1 · Market-guided gate.** From the market features of the last day $m_t \in \mathbb R^M$, a weight per
+feature, averaging 1 (temperature $\theta$ = `gate_temperature`, 5):
+
+$$
+g = F \cdot \operatorname{softmax}\!\Big(\frac{W_g m_t + b_g}{\theta}\Big) \in \mathbb R^F,
+\qquad \tilde x_{i,\tau} = g \odot x_{i,\tau}
+$$
+
+**2 · Embed** each day with a linear layer and the sinusoidal position code $p_\tau$
+(Vaswani et al., 2017): $z^{(0)}_{i,\tau} = W \tilde x_{i,\tau} + b + p_\tau$, with
+
+$$
+p_{\tau, 2k} = \sin\!\big(\tau / 10000^{2k/d}\big), \qquad p_{\tau, 2k+1} = \cos\!\big(\tau / 10000^{2k/d}\big)
+$$
+
+**3 · Intra-stock attention**: for each stock, a Transformer block over its $L$ days
+(`t_heads` heads), so each day's vector summarises the stock's recent past:
+$z^{(1)}_{i,\cdot} = \operatorname{Block}_{\text{time}}\big(z^{(0)}_{i,\cdot}\big)$.
+
+**4 · Inter-stock attention**: for each day $\tau$, a block across the $N$ stocks (`s_heads` heads):
+$z^{(2)}_{\cdot,\tau} = \operatorname{Block}_{\text{stocks}}\big(z^{(1)}_{\cdot,\tau}\big)$.
+Because step 3 already mixed time, stock $i$ on day $\tau$ can relate to what stock $j$ did on
+earlier days (cross-time correlation).
+
+**5 · Temporal aggregation** with the last day as query, and the score:
+
+$$
+\lambda_{i,\tau} = \operatorname{softmax}_\tau\big(z^{(2)\top}_{i,\tau}\, W_\lambda\, z^{(2)}_{i,t}\big),
+\qquad
+e_i = \sum_\tau \lambda_{i,\tau}\, z^{(2)}_{i,\tau},
+\qquad
+s_{i,t} = w^\top e_i + b
+$$
+
+The blocks are the pre-norm blocks of [Cross-stock attention](cross_attention.md). Memory grows like
+$B\,(N L^2 + L N^2)$, the most of all models here.
 
 ## Differences from the official implementation
 

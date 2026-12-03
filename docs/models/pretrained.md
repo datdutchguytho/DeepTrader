@@ -6,13 +6,35 @@ Code: `src/stockml/models/pretrained/` · names: `chronos`, `kronos`
 
 Foundation models are **not trained on your data** (zero-shot). For every test day,
 each stock's recent price history goes in, a forecast of tomorrow's close comes out,
-and the forecast return `forecast / close_t − 1` is the stock's score. The scores are
+and the forecast return $\hat P_{t+1}/P_t - 1$ is the stock's score. The scores are
 evaluated exactly like every other model's.
 
 They are slow (one forecast per stock per day), so `max_days` limits scoring to the
 last N days of each split. Unscored days are skipped by the evaluation, so compare on
 the same number of days (set the other models' test period to match, or read the
 leaderboard's `n_days`).
+
+## The maths
+
+Both models are used zero-shot. For each scored day $t$, each stock's last `context_length` days of
+history go in, a forecast of tomorrow's close $\hat P_{i,t+1}$ comes out, and
+
+$$
+s_{i,t} = \frac{\hat P_{i,t+1}}{P_{i,t}} - 1
+$$
+
+**Chronos-Bolt** forecasts quantiles. The score uses the median $\hat P^{(0.5)}$; the 10% and 90% quantiles
+define a normal forecast distribution (a normal's 10–90% range is $2 \times 1.2816 = 2.563$ standard deviations):
+
+$$
+r_{i,t+1} \sim \mathcal N\!\Big(\hat r^{(0.5)}_{i,t},\; \Big(\frac{\hat r^{(0.9)}_{i,t} - \hat r^{(0.1)}_{i,t}}{2.563}\Big)^2\Big),
+\qquad \hat r^{(q)} = \hat P^{(q)}_{i,t+1}/P_{i,t} - 1
+$$
+
+**Kronos** tokenises each candle $(O, H, L, C, V)$ into a coarse and a fine token and predicts the next
+candle autoregressively (temperature 1, top-p 0.9); with `sample_count` > 1 the forecast is the
+average of that many sampled candles. Days outside the last
+`max_days` of a split are not scored (NaN) and are skipped by the evaluation.
 
 ## Kronos — built for candlestick data
 
@@ -105,6 +127,6 @@ predictable than US large caps.
 
 Chronos samples many possible futures. Besides the median (its score), the 10% and 90%
 quantiles of those samples now define a normal distribution with
-`scale = (q90 − q10) / 2.563`, so Chronos also appears on the **Distributions** page and
+scale $(q_{90} - q_{10}) / 2.563$, so Chronos also appears on the **Distributions** page and
 can be used as `vol_source` for a portfolio. This path is untested in the repository's
 CI (it needs the Hugging Face model download); please report problems.

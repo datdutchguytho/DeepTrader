@@ -5,7 +5,7 @@ Code: `src/stockml/portfolio/advisor.py` · dashboard page **7 · Trade Advisor*
 > A research tool, not investment advice. The forecasts are only as good as their
 > out-of-sample rank IC (Results page), and that is small on real stocks.
 
-The **Strategy Backtest** page backtests a strategy over a whole period. The **Optimiser** answers a
+The **Strategy Backtest** page backtests a strategy over a whole period. The **Trade Advisor** answers a
 single question for one day: *given my money, my trading costs and what I already hold,
 what should I hold now, and is switching worth it?*
 
@@ -62,16 +62,16 @@ Without saved prices they are ignored, as before, and listed in the notes.
 
 ## Step 1 · Expected returns over the holding period
 
-A model predicts tomorrow. Holding for *h* days earns what the signal still says about
-days 2, 3, ... h, which is usually much less. The optimiser measures this on the
+A model predicts tomorrow. Holding for $h$ days earns what the signal still says about
+days $2, 3, \dots, h$, which is usually much less. The optimiser measures this on the
 validation period:
 
-```
-IC_k   = rank IC of today's signal with the return k days later   (k = 0 .. h-1)
-mu_i   = (IC_0 + IC_1 + ... + IC_{h-1}) × volatility_i × z_i        (Grinold)
-```
+$$
+IC(k) = \text{rank IC of today's signal with the return } k+1 \text{ days later}, \qquad
+\mu_i = \Big(\sum_{k=0}^{h-1} IC(k)\Big)\, \sigma_i\, z_i \quad \text{(Grinold)}
+$$
 
-If the cumulative IC is ≤ 0 the expected returns are zero and the result is the lowest-risk
+If the cumulative IC is $\le 0$ the expected returns are zero and the result is the lowest-risk
 portfolio (mostly cash when cash is allowed).
 
 ## Step 2 · Risk: deterministic vs probabilistic
@@ -99,10 +99,13 @@ add the expected returns.
 
 ## Step 3 · Costs and the decision to switch
 
-```
-maximise   expected return − proportional costs × |w − w_now|
-subject to risk ≤ limit, 0 ≤ w ≤ max weight, Σw ≤ 1 (= 1 without cash)
-```
+$$
+\max_w \; (\mu - r_{\text{cash}})^\top w - c \sum_i \lvert w_i - w_{\text{now},i}\rvert
+\quad \text{s.t.} \quad \text{risk}(w) \le \text{limit}, \quad 0 \le w_i \le w_{\max}, \quad \sum_i w_i \le 1
+$$
+
+($= 1$ when cash is not allowed). The exact problem, in both modes, is in
+[How the portfolio is optimised](optimisation.md).
 
 * Proportional costs are inside the optimisation, so it only trades where the expected gain
   over the holding period beats the cost.
@@ -130,7 +133,7 @@ shows how much expected return each extra unit of risk buys.
 ## Limits
 
 * Prices are the last close in the dataset; real fills differ (spread, market impact).
-* Cash earns 0% (no interest rate); no taxes; long only.
+* Cash earns the interest rate you set (or the ECB rate with the Trade Republic preset); no taxes; long only.
 * A model's IC on the validation period is an estimate; with a few hundred days it is noisy,
   and it is the single biggest driver of how aggressively the optimiser trades.
 
