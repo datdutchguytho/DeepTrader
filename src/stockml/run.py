@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 from stockml.config import ExperimentConfig, load_config
-from stockml.data.dataset import MarketData, build_market_data
+from stockml.data.dataset import MarketData, build_market_data, live_view
 from stockml.evaluation import evaluate, predictions_frame
 from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
 from stockml.models import build_predictor
@@ -95,6 +95,7 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
                         "tickers": np.array(data.tickers, dtype=str),
                     })
 
+        frames += save_live_forecast(predictor, data, logger)
         logger.save_frame("predictions.parquet", pd.concat(frames, ignore_index=True))
         logger.save_arrays("insights.npz", predictor.insights())
         logger.save_json("summary.json", {**summaries, "train_seconds": time.time() - started})
@@ -112,6 +113,32 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
     except Exception as error:  # report, so the dashboard can show it
         logger.status("failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
         print(f"  {name:22s} FAILED: {type(error).__name__}: {error}", flush=True)
+
+
+def save_live_forecast(predictor, data: MarketData, logger) -> list[pd.DataFrame]:
+    """Forecast the newest day(s), which have no outcome yet (used by the Optimiser page)."""
+    if len(data.splits.get("live", [])) == 0:
+        return []
+    try:
+        live = live_view(data)
+        scores = predictor.predict(live, "live")
+        frame = predictions_frame(scores, live, "live", predictor.prediction_uncertainty(live, "live"))
+        frame["label"] = np.nan  # not known yet
+        dist = predictor.predict_distribution(live, "live")
+        if dist is not None:
+            table = distribution_frame(dist, live, "live")
+            table["label"] = np.nan
+            logger.save_frame("live_distribution.parquet", table)
+            if dist.extras:
+                days = live.splits["live"]
+                logger.save_arrays("live_risk_extras.npz", {
+                    **dist.extras, "dates": np.array(live.dates[days].strftime("%Y-%m-%d"), dtype=str),
+                    "tickers": np.array(live.tickers, dtype=str),
+                })
+        return [frame]
+    except Exception as error:  # the scored results matter more; report and carry on
+        print(f"  (no forecast for the newest day: {type(error).__name__}: {error})", flush=True)
+        return []
 
 
 def worker(exp_dir: Path, name: str) -> None:

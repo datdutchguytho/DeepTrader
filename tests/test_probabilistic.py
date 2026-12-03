@@ -134,3 +134,36 @@ def test_portfolio_cli_help():
     import sys
     result = subprocess.run([sys.executable, "-m", "stockml.portfolio", "--help"], capture_output=True, text=True)
     assert result.returncode == 0 and "--risk-aversion" in result.stdout
+
+
+def test_newest_day_is_forecast(experiment):
+    predictions = pd.read_parquet(experiment / "reversal" / "predictions.parquet")
+    live = predictions[predictions["split"] == "live"]
+    assert len(live) > 0 and live["label"].isna().all()
+    assert live["date"].min() > predictions.loc[predictions["split"] == "test", "date"].max()
+    assert (experiment / "ewma_vol" / "live_distribution.parquet").exists()
+
+
+@pytest.mark.parametrize("method", ["deterministic", "probabilistic"])
+def test_advisor_respects_budget_and_limits(experiment, method):
+    from stockml.portfolio.advisor import AdvisorSettings, advise
+    s = AdvisorSettings(models=["reversal"], method=method, vol_model="ewma_vol", budget=10_000, max_weight=0.3,
+                        fee_per_trade=1.0, scenarios=500, horizon_days=3)
+    result = advise(experiment, s, {})
+    assert result["live"]
+    trades = result["trades"]
+    spent = (trades["target_shares"] * trades["price"]).sum()
+    chosen = result["choices"].set_index("choice").loc[result["chosen"]]
+    assert spent + chosen["trading_cost"] <= 10_000 + 1e-6 and chosen["cash"] >= -1e-6
+    assert (trades["target_weight"] <= 0.3 + 1e-9).all()
+    assert (trades["target_shares"] == np.floor(trades["target_shares"])).all()   # whole shares
+
+
+def test_advisor_does_not_trade_when_costs_are_prohibitive(experiment):
+    from stockml.portfolio.advisor import AdvisorSettings, advise
+    prices = pd.read_parquet(experiment / "prices.parquet")
+    ticker = prices["ticker"].iloc[0]
+    s = AdvisorSettings(models=["reversal"], budget=0, cost_bps=500, fee_per_trade=1000, scenarios=500)
+    result = advise(experiment, s, {ticker: 10, "NOT_IN_DATA": 5})
+    assert not result["switch"] and result["chosen"] == "do nothing"
+    assert result["unknown"] == ["NOT_IN_DATA"]

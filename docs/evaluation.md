@@ -30,6 +30,21 @@ stays close to 1.0, which is the variance of a standardised target).
 * **Quantile returns**: stocks are split into Q groups by score each day. A useful
   model shows monotonically rising returns from Q1 to QQ.
 
+### What the costs are, exactly
+
+* **Turnover** on day *t* = Σ |w_t − w_{t−1}| over all stocks: the share of the portfolio
+  bought plus the share sold. Replacing the whole long book costs 2 (sell 100%, buy 100%).
+* **Cost** on day *t* = turnover × `cost_bps` / 10 000, subtracted from that day's return.
+  With 5 bps and a turnover of 1.0 per day that is 0.05% a day, about 12.6% a year.
+* `cost_bps` stands for the half spread plus commission paid on each trade. Typical
+  values: 1–5 bps for mega caps, 10–30 for small caps. Not modelled: market impact
+  (large orders move the price), borrow fees for shorts, taxes.
+* The ranking backtest uses `w_{t−1}` = yesterday's *target* weights (no drift); the
+  Portfolio page's backtest lets weights drift with prices and charges the trade needed
+  to get back to the target.
+* **Gross** results ignore costs, **net** results include them. The gap between them is
+  usually larger than the differences between models.
+
 Reported per strategy: annualised return and volatility, Sharpe ratio, maximum
 drawdown, Calmar ratio, share of winning days.
 

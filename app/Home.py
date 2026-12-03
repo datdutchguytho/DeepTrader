@@ -12,7 +12,7 @@ page_setup("DeepTrader", "📈", "Compare machine-learning models that rank stoc
                              "next-day return.")
 
 # ---------------------------------------------------------------- workflow --
-steps = [column for _ in range(2) for column in st.columns(3)]
+steps = [column for _ in range(3) for column in st.columns(3)]
 for column, (page, icon, title, text) in zip(steps, [
     ("pages/1_Data.py", "🗂️", "1 · Data", "Download prices, upload a CSV or generate a synthetic market."),
     ("pages/2_Train.py", "🏋️", "2 · Train", "Pick a dataset, models and settings; start an experiment."),
@@ -20,6 +20,7 @@ for column, (page, icon, title, text) in zip(steps, [
     ("pages/4_Results.py", "🏁", "4 · Results", "Compare models: IC, backtests, attention, and more."),
     ("pages/5_Distributions.py", "🎲", "5 · Distributions", "Risk forecasts: calibration, VaR, volatility."),
     ("pages/6_Portfolio.py", "💼", "6 · Portfolio", "Blend models into optimised weights and backtest them."),
+    ("pages/7_Optimiser.py", "🧮", "7 · Optimiser", "What to hold now for your budget, costs and holdings."),
 ]):
     with column.container(border=True):
         st.page_link(page, label=f"**{title}**", icon=icon)

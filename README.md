@@ -88,6 +88,9 @@ the original paper, and the references.
   PIT charts, VaR exceedances, volatility over time, a fan chart per stock.
 * **Portfolio**: blend models into optimised weights (cvxpy, with costs and limits) and
   backtest them against equal-weight and top-10% portfolios. See [docs/portfolio.md](docs/portfolio.md).
+* **Optimiser**: what to hold now: the best portfolio for your budget, trading costs and
+  current holdings (deterministic mean-variance, or probabilistic CVaR on simulated
+  fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,
   LightGBM feature importance.

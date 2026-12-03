@@ -53,6 +53,7 @@ class MarketData:
     prices: pd.DataFrame | None = None       # long OHLCV frame (for the dashboard / pretrained models)
     metadata: dict = field(default_factory=dict)
     stock_vol: np.ndarray | None = None      # (T, N) recent volatility, known at the close of day t
+    feature_mask: np.ndarray | None = None   # (T, N) True where the stock has features (label or not)
 
     @property
     def n_stocks(self) -> int:
@@ -114,6 +115,7 @@ def build_market_data(cfg: DataConfig) -> MarketData:
         prices=prices,
         metadata=metadata,
         stock_vol=stock_vol,
+        feature_mask=has_features,
     )
     data.splits = make_splits(data, cfg)
     _standardise_market_features(data)
@@ -152,11 +154,28 @@ def make_splits(data: MarketData, cfg: DataConfig) -> dict[str, np.ndarray]:
         valid_end = int(len(usable) * (cfg.train_frac + cfg.valid_frac))
 
     gap = cfg.embargo_days
-    return {
+    splits = {
         "train": usable[: max(train_end - gap, 1)],
         "valid": usable[train_end: max(valid_end - gap, train_end + 1)],
         "test": usable[valid_end:],
     }
+    # "live": the newest day(s), which have features but no next-day return yet. The models
+    # forecast them (for the Optimiser page) but they cannot be scored.
+    if data.feature_mask is not None:
+        after = np.arange(usable[-1] + 1, len(data.dates))
+        live = after[data.feature_mask[after].sum(axis=1) >= 2]
+        if len(live):
+            splits["live"] = live
+    return splits
+
+
+def live_view(data: MarketData) -> MarketData:
+    """The same data, but stocks on the live day(s) count as present although they have no label."""
+    from dataclasses import replace
+    mask = data.mask.copy()
+    live = data.splits.get("live", np.array([], dtype=int))
+    mask[live] = data.feature_mask[live]
+    return replace(data, mask=mask)
 
 
 def _standardise_market_features(data: MarketData) -> None:

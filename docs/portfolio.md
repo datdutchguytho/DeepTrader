@@ -82,6 +82,11 @@ maximise   αᵀw − risk_aversion × wᵀΣw − cost × |w − w_current| / h
 Outputs: `runs/<experiment>/portfolios/<name>/` with `config.json`, `daily.parquet`,
 `weights.parquet` and `summary.json`.
 
+## What to hold now
+
+The backtest answers "what would this have earned". For a decision about today, with your
+budget, costs and current holdings, see the **Optimiser** page ([optimiser.md](optimiser.md)).
+
 ## Command line
 
 ```bash

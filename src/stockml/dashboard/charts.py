@@ -438,3 +438,54 @@ def holdings_bar(weights: pd.Series, title: str) -> go.Figure:
     fig = go.Figure(go.Bar(x=weights.values, y=weights.index, orientation="h", marker_color=colors,
                            hovertemplate="%{y}: %{x:.2%}<extra></extra>"))
     return layout(fig, title, height=max(300, 18 * len(weights)), xaxis_tickformat=".1%")
+
+
+# ------------------------------------------------------------------- optimiser page --
+CHOICE_COLORS = {"do nothing": GREYS[2], "keep holdings, invest new cash": GREYS[0],
+                 "rebalance (cost-aware)": SERIES[0], "invest": SERIES[0],
+                 "full switch to ideal": SERIES[1], "ideal ignoring costs": SERIES[1]}
+
+
+def profit_distributions(pnl: dict[str, np.ndarray], horizon: int) -> go.Figure:
+    """Simulated profit or loss of each choice over the holding period (after costs)."""
+    fig = go.Figure()
+    values = np.concatenate(list(pnl.values()))
+    low, high = np.quantile(values, [0.002, 0.998])
+    for name, outcome in pnl.items():
+        color = CHOICE_COLORS.get(name, SERIES[2])
+        fig.add_trace(go.Histogram(x=np.clip(outcome, low, high), name=name, histnorm="probability",
+                                   nbinsx=60, marker_color=color, opacity=0.45,
+                                   hovertemplate="%{x:,.0f}: %{y:.1%}<extra>" + name + "</extra>"))
+        var = np.quantile(outcome, 0.05)
+        fig.add_vline(x=var, line=dict(color=color, width=1, dash="dot"))
+    fig.add_vline(x=0, line=dict(color="#191919", width=1))
+    fig.update_layout(barmode="overlay")
+    return layout(fig, f"Simulated profit / loss after costs over {horizon} days (dotted: worst 5%)",
+                  xaxis_title="profit (money)", yaxis_title="share of outcomes", yaxis_tickformat=".0%")
+
+
+def weights_comparison(trades: pd.DataFrame, limit: int = 30) -> go.Figure:
+    """Current, recommended and ideal weight per stock."""
+    rows = trades.head(limit).iloc[::-1]
+    fig = go.Figure()
+    for column, name, color in [("current_weight", "current", GREYS[1]), ("target_weight", "recommended", SERIES[0]),
+                                ("ideal_weight", "ideal (no costs)", SERIES[1])]:
+        fig.add_trace(go.Bar(y=rows["ticker"], x=rows[column], name=name, orientation="h", marker_color=color,
+                             hovertemplate="%{y}: %{x:.1%}<extra>" + name + "</extra>"))
+    fig.update_layout(barmode="group", bargap=0.25)
+    return layout(fig, "Weights: current, recommended and ideal", height=max(320, 26 * len(rows)),
+                  xaxis_tickformat=".0%")
+
+
+def efficient_frontier(points: pd.DataFrame, choices: pd.DataFrame, risk: str) -> go.Figure:
+    """Best expected return for each risk limit (without costs), and where each choice lies."""
+    label = {"volatility": "volatility over the holding period", "cvar_5": "average loss in the worst 5%"}[risk]
+    fig = go.Figure(go.Scatter(x=points[risk], y=points["expected_return"], mode="lines+markers", name="frontier",
+                               line=dict(color=GREYS[1], width=2), marker=dict(size=8)))
+    for _, row in choices.iterrows():
+        fig.add_trace(go.Scatter(x=[row[risk]], y=[row["expected_return"]], mode="markers", name=row["choice"],
+                                 marker=dict(size=12, color=CHOICE_COLORS.get(row["choice"], SERIES[2]),
+                                             line=dict(color="white", width=2))))
+    return layout(fig, "Efficient frontier: more risk, more expected return", xaxis_title=label,
+                  yaxis_title="expected return (after costs for the choices)", xaxis_tickformat=".1%",
+                  yaxis_tickformat=".2%")

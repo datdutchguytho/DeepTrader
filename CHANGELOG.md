@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (2026-12-03)
+
+* **Optimiser page** (7): the best portfolio for a budget, proportional costs and fixed
+  fees, starting from your current holdings (table or CSV). Deterministic mode:
+  Grinold expected returns + PCA risk, mean-variance with a volatility limit.
+  Probabilistic mode: volatility, tails and factors from distribution models, simulated
+  outcomes, CVaR limit. Compares do nothing / keep and invest new cash / cost-aware
+  rebalance / full switch, with the probability that switching beats not switching,
+  an efficient frontier, and a downloadable order list in whole shares.
+* Expected returns over a holding period use the measured decay of the signal's IC.
+* Training also forecasts the **newest day** in the data (split `live`), so advice is
+  about tomorrow, not the last test day.
+* Stooq import: explains why fewer stocks than requested qualify; dataset name follows the
+  number of stocks; duplicate tickers across folders removed.
+* Docs: optimiser, and what the backtest costs are exactly.
+* Pages renumbered: Model Insights 8, Docs 9.
+
 ## 0.2.0 (2026-12-03)
 
 ### Probabilistic models: predict a distribution, not just a score

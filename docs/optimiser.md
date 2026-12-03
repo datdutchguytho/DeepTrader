@@ -1,0 +1,109 @@
+# Optimiser: what to hold now
+
+Code: `src/stockml/portfolio/advisor.py` · dashboard page **7 · Optimiser**
+
+> A research tool, not investment advice. The forecasts are only as good as their
+> out-of-sample rank IC (Results page), and that is small on real stocks.
+
+The **Portfolio** page backtests a strategy over a whole period. The **Optimiser** answers a
+single question for one day: *given my money, my trading costs and what I already hold,
+what should I hold now, and is switching worth it?*
+
+## Inputs
+
+| Input | Used for |
+|---|---|
+| models to blend | the ranking signal (rank z-scores averaged, as on the Portfolio page) |
+| decision date | normally the newest day ("live": features known, outcome not yet) |
+| new cash | added to the value of your current holdings = the money to allocate |
+| cost (bps) | proportional cost of every trade: spread + commission |
+| fixed fee per trade | e.g. a broker's minimum commission |
+| holding period | days until you decide again; costs are paid once, returns earned over the period |
+| risk limit | maximum volatility (deterministic) or maximum CVaR (probabilistic) |
+| max weight, cash, whole shares | portfolio limits |
+| current portfolio | shares per ticker (table or CSV); tickers not in the data are left as they are |
+
+Training now also forecasts the **newest day** in the dataset (split `live`, saved in
+`predictions.parquet` and `live_distribution.parquet`). For advice about tomorrow, update the
+dataset and train again; older experiments only reach the last test day.
+
+## Step 1 · Expected returns over the holding period
+
+A model predicts tomorrow. Holding for *h* days earns what the signal still says about
+days 2, 3, ... h, which is usually much less. The optimiser measures this on the
+validation period:
+
+```
+IC_k   = rank IC of today's signal with the return k days later   (k = 0 .. h-1)
+mu_i   = (IC_0 + IC_1 + ... + IC_{h-1}) × volatility_i × z_i        (Grinold)
+```
+
+If the cumulative IC is ≤ 0 the expected returns are zero and the result is the lowest-risk
+portfolio (mostly cash when cash is allowed).
+
+## Step 2 · Risk: deterministic vs probabilistic
+
+| | Deterministic | Probabilistic |
+|---|---|---|
+| models | anything that gives a score | plus a distribution model (`garch`, `gru_t`, `factorvae`, ...) |
+| volatility per stock | last 60 days | the model's forecast for that day |
+| tails | normal | the model's Student-t degrees of freedom |
+| co-movement | PCA factors of 250 days | PCA, or FactorVAE's learned factors for that day |
+| expected return | Grinold from the scores | Grinold, or the distribution model's own mean × persistence |
+| risk measured as | variance (closed form) | simulated outcomes |
+| risk limit | volatility ≤ limit | **CVaR 5%** ≤ limit: average loss in the worst 5% of outcomes |
+| optimisation | quadratic (mean-variance) | linear programme (Rockafellar & Uryasev, 2000) |
+
+Why CVaR for the probabilistic case: two portfolios with the same volatility can have very
+different crash risk. With fat tails (low degrees of freedom) and a common "stress" shock
+that hits all stocks on the same day, the simulated worst 5% is worse than a normal
+distribution suggests, and the optimiser holds less of the stocks that cause it.
+
+The simulation (both modes, so the choices can be compared on equal terms): for each of
+2000 scenarios and each day of the holding period, draw factor shocks (shared by all stocks
+through their exposures) and stock-specific shocks, Student-t where the model gives tails;
+add the expected returns.
+
+## Step 3 · Costs and the decision to switch
+
+```
+maximise   expected return − proportional costs × |w − w_now|
+subject to risk ≤ limit, 0 ≤ w ≤ max weight, Σw ≤ 1 (= 1 without cash)
+```
+
+* Proportional costs are inside the optimisation, so it only trades where the expected gain
+  over the holding period beats the cost.
+* A **fixed fee** cannot be put in a convex problem. After each solve, any trade whose
+  expected gain does not cover the fee (or is below *Skip trades below*) is cancelled, and the
+  rest is optimised again.
+* `max weight` limits buying. A position you already hold that is bigger may be kept.
+* Rounding to whole shares, and fees, come out of the cash.
+
+The page compares four choices on the same simulated outcomes:
+
+| Choice | Meaning |
+|---|---|
+| do nothing | current holdings, new cash stays cash |
+| keep holdings, invest new cash | no sales: the new cash is invested around what you hold |
+| rebalance (cost-aware) | the optimum above: may sell, but only where it pays |
+| full switch to ideal | the best portfolio if trading were free, then paying the full costs to get there |
+
+**Switch** is recommended when the cost-aware rebalance has a higher expected profit after
+costs than not switching *and* ends ahead in more than half of the simulated outcomes. The
+table shows expected profit, volatility, VaR and CVaR, costs, and that probability. The
+histogram shows the whole distribution of profit or loss per choice. The efficient frontier
+shows how much expected return each extra unit of risk buys.
+
+## Limits
+
+* Prices are the last close in the dataset; real fills differ (spread, market impact).
+* Cash earns 0% (no interest rate); no taxes; long only.
+* A model's IC on the validation period is an estimate; with a few hundred days it is noisy,
+  and it is the single biggest driver of how aggressively the optimiser trades.
+
+## References
+
+* Rockafellar, R.T., Uryasev, S. (2000). Optimization of conditional value-at-risk. *J. Risk* 2.
+* Grinold, R., Kahn, R. (2000). *Active Portfolio Management*, 2nd ed.
+* Gârleanu, N., Pedersen, L. (2013). Dynamic trading with predictable returns and transaction costs. *J. Finance* 68.
+* Markowitz, H. (1952). Portfolio selection. *J. Finance* 7.
