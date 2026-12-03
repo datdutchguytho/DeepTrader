@@ -42,6 +42,50 @@ def test_features_do_not_look_ahead():
     pd.testing.assert_frame_equal(market_before, market_after)
 
 
+def test_extended_features_do_not_look_ahead():
+    """Same for the extended set: momentum, peer groups (learned sectors) and market regime."""
+    prices, _ = make_synthetic_market(SyntheticConfig(n_stocks=24, n_days=700, n_sectors=4))
+    days = prices["date"].sort_values().unique()
+    cutoff = days[520]
+    changed = prices.copy()
+    future = changed["date"] > cutoff
+    rng = np.random.default_rng(0)
+    shock = pd.Series(rng.uniform(0.5, 2.0, changed["ticker"].nunique()), index=changed["ticker"].unique())
+    changed.loc[future, ["open", "high", "low", "close"]] = changed.loc[future, ["open", "high", "low", "close"]] \
+        .mul(changed.loc[future, "ticker"].map(shock), axis=0)
+    changed.loc[future, "volume"] *= 3
+    for make in (feat.extended_stock_features, lambda w: {"regime": feat.regime_features(w)}):
+        original, modified = make(feat.to_wide(prices)), make(feat.to_wide(changed))
+        for name in original:
+            pd.testing.assert_frame_equal(original[name].loc[:cutoff], modified[name].loc[:cutoff],
+                                          check_names=False, obj=name)
+    # peer groups recover the synthetic sectors (stocks i and i + n_sectors share a sector)
+    groups = feat.peer_groups(feat.to_wide(prices)["close"].pct_change(fill_method=None), n_groups=4).iloc[-1]
+    sector = np.arange(24) % 4
+    pairs = [(i, j) for i in range(24) for j in range(i + 1, 24)]
+    agree = np.mean([(groups.iloc[i] == groups.iloc[j]) == (sector[i] == sector[j]) for i, j in pairs])
+    assert agree > 0.9
+
+
+def test_extended_feature_set_builds_and_trains(tmp_path):
+    from stockml.config import DataConfig
+    from stockml.data.dataset import build_market_data
+
+    data = build_market_data(DataConfig(source="synthetic", feature_set="extended", lookback=10,
+                                        synthetic=SyntheticConfig(n_stocks=12, n_days=500, n_sectors=3)))
+    assert len(data.stock_feature_names) == len(feat.STOCK_FEATURES) + len(feat.EXTENDED_STOCK_FEATURES)
+    assert data.market_features.shape[1] == len(feat.MARKET_FEATURES) + len(feat.REGIME_FEATURES)
+    assert np.isfinite(data.stock_features).all() and np.isfinite(data.market_features).all()
+    # extended features don't remove days or stocks the basic set can use
+    basic = build_market_data(DataConfig(source="synthetic", lookback=10,
+                                         synthetic=SyntheticConfig(n_stocks=12, n_days=500, n_sectors=3)))
+    assert (data.mask == basic.mask).all()
+    for name in ("gru", "lightgbm", "master"):
+        predictor = build_predictor(name, {}, TrainConfig(epochs=1, batch_size=16))
+        predictor.fit(data, RunLogger(tmp_path / name))
+        assert np.isfinite(predictor.predict(data, "test")).all()
+
+
 def test_label_is_next_day_return():
     prices, _ = make_synthetic_market(SyntheticConfig(n_stocks=3, n_days=50))
     wide = feat.to_wide(prices)

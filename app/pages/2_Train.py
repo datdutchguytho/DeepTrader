@@ -101,6 +101,14 @@ else:
                    "becomes a saved dataset.")
         st.stop()
 
+c = st.columns([2, 1, 3])
+data_values["feature_set"] = setting(base.data, DataConfig, "feature_set", "Features", column=c[0])
+data_values["peer_groups"] = setting(base.data, DataConfig, "peer_groups", "Peer groups", column=c[1]) \
+    if data_values["feature_set"] == "extended" else base.data.peer_groups
+with c[2]:
+    from stockml.data import features as feat_info
+    st.caption(feat_info.FEATURE_SETS[data_values["feature_set"]] + ". Features → Docs → Data.")
+
 with st.expander("How the days are split into train / validation / test", expanded=False):
     st.markdown("Models learn on the **train** period, pick their best epoch on the **validation** period, "
                 "and are scored on the **test** period, which they never see during training. Either give "

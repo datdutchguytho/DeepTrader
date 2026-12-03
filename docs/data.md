@@ -115,11 +115,56 @@ jumps. Missing days are allowed; a stock is masked out on days it has no data.
 | `mkt_vol_5/20/60` | market volatility over 5/20/60 days |
 | `mkt_dispersion` | how differently stocks moved today |
 
-This is a deliberately small set. Qlib's Alpha158 (158 hand-crafted features) or
-Alpha360 (the raw last 60 days of OHLCV/VWAP) are the standard larger sets; adding
-features is done in `src/stockml/data/features.py`.
+This is the `basic` set (`feature_set: basic`, the default).
+
+### Extended set (`feature_set: extended`)
+
+Adds the characteristics that hold up best in the asset-pricing literature (Gu, Kelly &
+Xiu 2020 rank momentum, liquidity and volatility among the strongest), learned sectors and
+the market's regime:
+
+| Stock feature | Meaning | Source |
+|---|---|---|
+| `mom_12_1` | return over 12 months, skipping the last month | Jegadeesh & Titman (1993) |
+| `high_52w` | distance to the 52-week high | George & Hwang (2004) |
+| `max_ret_20` | largest daily return of the last 20 days (lottery stocks) | Bali, Cakici & Whitelaw (2011) |
+| `beta_60` | market beta over 60 days | Frazzini & Pedersen (2014) |
+| `idio_vol_60` | volatility not explained by the market | Ang et al. (2006) |
+| `illiq_20` | Amihud illiquidity: \|return\| per traded money | Amihud (2002) |
+| `peer_ret_20` | 20-day return of the stock's peer group | Moskowitz & Grinblatt (1999) |
+| `rel_ret_5`, `rel_ret_20` | return minus its peer group's | |
+
+| Market (regime) feature | Meaning |
+|---|---|
+| `mkt_drawdown` | distance below the 252-day high |
+| `mkt_trend` | above/below the 200-day average |
+| `mkt_vol_ratio` | 20-day vs 120-day volatility (turbulence rising) |
+| `mkt_corr` | how much stocks move together |
+| `mkt_breadth` | share of stocks above their 50-day average |
+
+**Peer groups (learned sectors).** No sector classification is needed: every 63 days the
+stocks are clustered (k-means on the main components of their correlations over the last
+250 days, `peer_groups` groups). Each day uses the latest grouping made on or before it, so
+no future data is used (`tests/test_pipeline.py` checks this, and that the groups recover
+the synthetic sectors). Group numbers are arbitrary; features compare a stock only with its
+current group.
+
+Features with a long window (12 months) are missing for the first year; there they count
+as the day's average (0 after standardising) rather than removing the stock.
+
+Qlib's Alpha158 (158 hand-crafted features) or Alpha360 (the raw last 60 days of
+OHLCV/VWAP) are larger sets still; adding features is done in
+`src/stockml/data/features.py`.
 
 ## References
+
+* Amihud, Y. (2002). Illiquidity and stock returns. *Journal of Financial Markets* 5(1).
+* Ang, A., Hodrick, R., Xing, Y. & Zhang, X. (2006). The cross-section of volatility and expected returns. *Journal of Finance* 61(1).
+* Bali, T., Cakici, N. & Whitelaw, R. (2011). Maxing out: stocks as lotteries. *Journal of Financial Economics* 99(2).
+* Frazzini, A. & Pedersen, L. H. (2014). Betting against beta. *Journal of Financial Economics* 111(1).
+* George, T. & Hwang, C.-Y. (2004). The 52-week high and momentum investing. *Journal of Finance* 59(5).
+* Jegadeesh, N. & Titman, S. (1993). Returns to buying winners and selling losers. *Journal of Finance* 48(1).
+* Moskowitz, T. & Grinblatt, M. (1999). Do industries explain momentum? *Journal of Finance* 54(4).
 
 * Goyal, A. & Welch, I. (2008). *A Comprehensive Look at the Empirical Performance of Equity Premium Prediction.* Review of Financial Studies 21(4).
 * Goyal, A., Welch, I. & Zafirov, A. (2024). *A Comprehensive 2022 Look at the Empirical Performance of Equity Premium Prediction.* Review of Financial Studies 37(11).

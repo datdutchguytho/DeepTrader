@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.5 (2026-12-03)
+
+* **Extended features** (`data.feature_set: extended`, Train page → Features): 12-1
+  momentum, distance to the 52-week high, lottery effect (max daily return), beta,
+  idiosyncratic volatility, Amihud illiquidity, **learned peer groups** (k-means on trailing
+  correlations, regrouped every 63 days, no look-ahead; `data.peer_groups`) with the peer
+  group's return and the return relative to it, and five **market-regime** features
+  (drawdown, trend, volatility ratio, co-movement, breadth). Missing long-window values count
+  as the day's average instead of removing the stock. Look-ahead and training tests;
+  documented in docs/data.md. On the 150-stock Stooq test set, test rank IC: lightgbm
+  0.029 → 0.026, gru 0.026 → 0.027 (within noise), so `basic` stays the default.
+
 ## 0.5.4 (2026-12-03)
 
 * **Survivorship bias.** `stockml.data.survivorship` reports whether any stock stops trading

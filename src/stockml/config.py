@@ -58,6 +58,12 @@ class DataConfig:
                                     "`python -m stockml.data.datasets` (source: dataset)")
     csv_path: str | None = opt(None, "path to a CSV with date,ticker,open,high,low,close,volume (source: csv)")
     lookback: int = opt(20, "how many past trading days each model sees")
+    feature_set: str = opt("basic", "model inputs: basic (9 price + 7 market features) or extended (adds "
+                                    "12-1 momentum, 52-week high, lottery effect, beta, idiosyncratic risk, "
+                                    "illiquidity, learned peer groups and market regime: 18 + 12)",
+                           choices=["basic", "extended"])
+    peer_groups: int = opt(10, "extended features: number of peer groups (learned sectors) the stocks are "
+                               "clustered into from their trailing correlations")
     train_frac: float = opt(0.6, "share of the days used for training (if no dates are given)")
     valid_frac: float = opt(0.2, "share used for validation / early stopping; the rest is the test period")
     train_end: str | None = opt(None, "last training date, e.g. 2019-12-31 (overrides the fractions)")

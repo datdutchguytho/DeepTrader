@@ -85,6 +85,10 @@ def build_market_data(cfg: DataConfig) -> MarketData:
 
     # --- stock features: (T, N, F), standardised across stocks each day -----------
     feature_tables = feat.stock_features(wide)
+    if cfg.feature_set == "extended":
+        feature_tables.update(feat.extended_stock_features(wide, cfg.peer_groups))
+    elif cfg.feature_set != "basic":
+        raise ValueError(f"feature_set must be basic or extended, not {cfg.feature_set!r}")
     stock_x = np.stack([table.to_numpy(dtype=float) for table in feature_tables.values()], axis=-1)
     stock_x[~np.isfinite(stock_x)] = np.nan  # e.g. volume_z when volume never changes
     with warnings.catch_warnings():
@@ -93,13 +97,17 @@ def build_market_data(cfg: DataConfig) -> MarketData:
 
     # --- labels ----------------------------------------------------------------------
     label_raw = feat.next_day_return(wide).to_numpy()
-    has_features = ~np.isnan(stock_x).any(axis=-1)
+    # Only the basic features decide whether a stock can be used that day; a missing extended
+    # one (e.g. a year of history not yet available) becomes 0 = the day's average.
+    has_features = ~np.isnan(stock_x[..., :len(feat.STOCK_FEATURES)]).any(axis=-1)
     mask = has_features & ~np.isnan(label_raw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         label = feat.cross_sectional_zscore(np.where(mask, label_raw, np.nan)[..., None], clip=3.0)[..., 0]
 
     market = feat.market_features(wide)
+    if cfg.feature_set == "extended":
+        market = pd.concat([market, feat.regime_features(wide)], axis=1)
     stock_vol = recent_volatility(wide["close"])
 
     data = MarketData(

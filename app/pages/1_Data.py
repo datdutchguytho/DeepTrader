@@ -386,6 +386,8 @@ with tab_explore:
 
         with st.expander("Features the models receive"):
             st.table(pd.DataFrame({"description": {**feat.STOCK_FEATURES, **feat.MARKET_FEATURES}}))
+            st.markdown("**Added with `feature_set: extended`** (Train page → Features)")
+            st.table(pd.DataFrame({"description": {**feat.EXTENDED_STOCK_FEATURES, **feat.REGIME_FEATURES}}))
             st.caption("Stock features are standardised across stocks every day. Market features are "
                        "standardised with training-period statistics.")
         if truth:
