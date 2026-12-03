@@ -59,6 +59,15 @@ def stop(pid: int | None) -> None:
         os.kill(pid, signal.SIGTERM)
 
 
+def stop_process(pid: int | None) -> None:
+    """Stop one process (not its group): e.g. the worker training one model."""
+    if is_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+
 def tail(path: Path, lines: int = 40) -> str:
     """The last lines of a log file (empty string if it does not exist yet)."""
     if not path.exists():

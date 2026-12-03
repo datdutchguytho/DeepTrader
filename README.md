@@ -77,10 +77,11 @@ the original paper, and the references.
   return distribution, correlation and *lead–lag* heatmaps, autocorrelation, per-feature
   IC, data availability.
 * **Train**: the experiment form, generated from the config with an explanation per setting;
-  save it as a new config file or start it.
+  checks and suggested values for your data size and models (apply with one click); save it
+  as a new config file or start it.
 * **Monitor**: live progress per model (updated every few batches), validation rank IC of
   all networks, per-batch loss, gradient norms, learning rate, epoch times, architecture,
-  log, Stop.
+  log, Stop, *Finish now* (keep the best epoch so far) and *Skip* (go to the next model).
 * **Results**: rank IC with confidence intervals, IC distributions, rolling and cumulative
   IC, quantile returns, validation-vs-test check, cumulative returns, drawdowns, rolling
   Sharpe, turnover, monthly IC heatmap, gross-vs-net, score scatter, IC per stock.
@@ -90,7 +91,8 @@ the original paper, and the references.
   period, in money: fixed fees, interest on cash, vs SPY / world ETFs, every model alone
   vs the blend. Broker preset for Trade Republic. See [docs/portfolio.md](docs/portfolio.md).
 * **Trade Advisor**: what to buy and sell now: the best portfolio for your budget, trading costs and
-  current holdings (deterministic mean-variance, or probabilistic CVaR on simulated
+  current holdings, imported from Trade Republic or another broker, ETFs you hold outside the
+  dataset included (deterministic mean-variance, or probabilistic CVaR on simulated
   fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md);
   exactly how it optimises, and alternatives: [docs/optimisation.md](docs/optimisation.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
@@ -131,8 +133,13 @@ attention maps from `insight_tensors()` to see them on the Model Insights page.
   therefore trains every model in its own process, and the LightGBM process never imports
   PyTorch (`tests/test_pipeline.py` checks this). If you import both yourself (e.g. in a
   notebook), restart the kernel between them rather than setting `KMP_DUPLICATE_LIB_OK`.
-* **A model shows `failed` in the dashboard.** The Training page shows the error and the
-  traceback. The other models keep running.
+* **A model shows `failed` in the dashboard.** The Monitor page shows the error and the
+  traceback. The other models keep running. Exit code −9 (or 137) means the process ran
+  out of memory: lower `batch_size` (the Train page warns about large attention models).
+* **Chronos / Kronos fail.** `pip install -e ".[pretrained]"`; Kronos also needs its code:
+  `git clone https://github.com/shiyu-coder/Kronos external/Kronos` (don't install its
+  requirements.txt). Both download weights from Hugging Face on first use. The Train page
+  checks all of this before you start.
 
 ## Tests
 

@@ -2,6 +2,28 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Import from Trade Republic** (Trade Advisor → Current portfolio): the official
+  transaction export (CSV, or the same table as Excel) becomes positions (bought − sold per
+  ISIN). Other brokers' files work if they have an ISIN/ticker and a quantity column; a plain
+  list of positions works too. ISINs are mapped to tickers from a built-in list of common
+  ETFs, a saved map (`data/isin_map.csv`), or OpenFIGI. The cash balance is estimated.
+* **Holdings outside the dataset** (ETFs such as `EUNL.DE`, other markets, crypto): their
+  prices are fetched from Yahoo (converted to USD) and they are kept unchanged by every
+  choice, but count in the money and in the risk (co-movement with the stocks). Before,
+  they were ignored.
+* **Checks before training** (Train page): warnings and suggested values for the data size
+  and the chosen models (heads that don't divide the size, patience ≥ epochs, too few
+  validation/test days, attention memory, unknown hyper-parameters, missing packages or
+  Kronos code, ...), applied with one click. `stockml.advice.check`.
+* **Finish now / Skip** on the Monitor page: *Finish* stops training the current model
+  after the batch and keeps its best epoch (networks and LightGBM), *Skip* kills it and
+  moves on to the next model (status `skipped`).
+* Fix **Chronos**: chronos-forecasting 2.x renamed the `context` argument (the run failed
+  with *missing 'inputs'*). Predictions are now batched.
+* **Kronos**: clear messages when its code is not cloned, a dependency is missing or the
+  weights can't be downloaded; predictions in batches (less memory); the crash exit codes
+  are explained (−9 = out of memory). Don't install Kronos's own requirements.txt.
+
 * Durations read as 42 s / 6 min 21 s / 2 h 05 min / 1 d 3 h everywhere (Monitor table,
   leaderboard train time, backtest progress, the training log).
 * **Y-axis switch** on the Monitor page (losses, gradient norm): linear, log, or *zoom on

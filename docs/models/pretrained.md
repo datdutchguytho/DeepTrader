@@ -31,11 +31,18 @@ Code and weights: <https://github.com/shiyu-coder/Kronos> · Hugging Face `NeoQu
 Install (not on PyPI):
 
 ```bash
-git clone https://github.com/shiyu-coder/Kronos external/Kronos
-pip install -r external/Kronos/requirements.txt
+git clone https://github.com/shiyu-coder/Kronos external/Kronos     # in the repo folder
+pip install -e ".[pretrained]"        # einops, safetensors, huggingface_hub (+ chronos)
 ```
 
-then uncomment `kronos:` in `configs/us_stocks.yaml`.
+Don't `pip install -r external/Kronos/requirements.txt`: it pins old versions of pandas
+and huggingface_hub that can break this project. Then uncomment `kronos:` in
+`configs/us_stocks.yaml`. The Train page warns before training if the code or packages are
+missing.
+
+Settings: `batch_size` (stocks per forward pass, default 64; lower it if the worker is killed
+for lack of memory), `max_days` (only the last N test days, default 60, as Kronos is slow on
+a CPU), `context_length`, `sample_count`, `device` (`cuda` / `mps` if you have one).
 
 ## Chronos-Bolt — general time-series model
 
@@ -44,7 +51,11 @@ Ansari, A. F. et al. *Chronos: Learning the Language of Time Series.* TMLR 2024
 
 * T5-style model pre-trained on many kinds of time series (energy, traffic, retail,
   weather, synthetic…), not specifically finance. Chronos-Bolt is the faster successor.
-* `pip install "chronos-forecasting>=1.4"`, then uncomment `chronos:` in a config.
+* `pip install -e ".[pretrained]"` (or `pip install "chronos-forecasting>=1.4"`), then uncomment
+  `chronos:` in a config. Works with chronos-forecasting 1.x and 2.x (2.x renamed the
+  forecast argument, which made this wrapper fail before 0.3.0).
+* Settings: `model_id` (`amazon/chronos-bolt-tiny|mini|small|base`), `batch_size` (256),
+  `max_days`, `context_length`, `device`.
 
 ## Other foundation models worth comparing (not wrapped yet)
 

@@ -10,6 +10,7 @@ import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 
 from stockml import jobs
 from stockml.dashboard import charts, loaders
+from stockml.training.run_logger import FINISH_FILE, SKIP_FILE
 from stockml.timefmt import format_duration
 from stockml.dashboard.ui import STAGE_ICONS, page_setup, pick_experiment, scale_picker, show, status_table
 
@@ -38,6 +39,10 @@ def duration(seconds) -> str:
     return format_duration(seconds)
 
 
+ZERO_SHOT = {"chronos", "kronos"}           # nothing to train: only Skip applies
+NOTHING_TO_TRAIN = {"random", "reversal", "momentum", "historical_mean", "ewma_vol", "garch"}
+
+
 @st.fragment(run_every=2)
 def overview() -> None:
     state = loaders.experiment_state(exp_dir)
@@ -55,12 +60,30 @@ def overview() -> None:
         time.sleep(1)
         st.rerun()
 
+    current = state.get("current")
+    if state.get("alive") and stage == "training" and current:
+        trained = current not in ZERO_SHOT and current not in NOTHING_TO_TRAIN
+        c = st.columns([2, 2, 4])
+        if c[0].button(f"⏩ Finish {current} now", width="stretch", disabled=not trained,
+                       help="Stop training this model after the current batch, keep the best weights so far "
+                            "(best validation epoch), score it as usual, then go on with the next model."
+                            + ("" if trained else " Only for models that train (LightGBM, neural networks).")):
+            (exp_dir / current / FINISH_FILE).write_text(str(time.time()))
+            st.toast(f"{current}: finishing after the current batch ...")
+        if c[1].button(f"⏭ Skip {current}", width="stretch",
+                       help="Abandon this model now (no results) and go on with the next model."):
+            (exp_dir / current / SKIP_FILE).write_text(str(time.time()))
+            jobs.stop_process(state.get("worker_pid"))
+            st.toast(f"{current} skipped")
+            time.sleep(1)
+            st.rerun()
+
     if state.get("error"):
         st.error(state["error"])
 
     # ------------------------------------------------------- overall progress --
     if not status.empty:
-        finished = (status["state"].isin(["done", "failed"])).sum()
+        finished = (status["state"].isin(["done", "failed", "skipped"])).sum()
         current = status[status["state"] == "training"]["progress"].sum()
         overall = (finished + current) / max(len(status), 1)
         end = time.time() if state.get("alive") else state.get("updated", time.time())

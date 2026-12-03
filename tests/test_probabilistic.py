@@ -244,3 +244,75 @@ def test_auto_select_drops_models_without_skill(experiment):
                                                     min_t=-100, rebalance_every=10, last_days=40))
     summary = json.loads((out / "summary.json").read_text())
     assert summary["auto_selected"] and summary["blend"] and (out / "selection.parquet").exists()
+
+
+def test_outside_holdings_are_kept_and_counted(experiment, tmp_path, monkeypatch):
+    """An ETF that is not in the dataset: valued, in the risk, never traded."""
+    from stockml.data import benchmarks
+    from stockml.portfolio.advisor import AdvisorSettings, advise
+
+    monkeypatch.setattr(benchmarks, "BENCHMARKS_DIR", tmp_path / "benchmarks")
+    prices = pd.read_parquet(experiment / "prices.parquet")
+    close = prices.pivot(index="date", columns="ticker", values="close")
+    etf = (1 + close.pct_change(fill_method=None).mean(axis=1).fillna(0)).cumprod() * 50
+    benchmarks.save_benchmark("WORLD.DE", etf.rename("close").rename_axis("date").reset_index(), "test")
+    s = AdvisorSettings(models=["reversal"], budget=2_000, max_weight=0.2, scenarios=500, horizon_days=3,
+                        fee_per_trade=0.0, cost_bps=0.0)
+    result = advise(experiment, s, {"WORLD.DE": 100, "NOT_IN_DATA": 5})
+    trades = result["trades"].set_index("ticker")
+    assert "WORLD.DE" in trades.index and result["unknown"] == ["NOT_IN_DATA"]
+    assert result["held_value"] == pytest.approx(100 * etf.iloc[-1], rel=1e-6)
+    # far above max_weight, yet kept unchanged in every choice
+    assert trades.loc["WORLD.DE", "target_shares"] == 100 and trades.loc["WORLD.DE", "target_weight"] > 0.2
+    assert result["capital"] == pytest.approx(2_000 + result["held_value"])
+
+
+def test_trade_republic_import(tmp_path, monkeypatch):
+    import io
+    from pathlib import Path
+
+    from stockml.portfolio import broker_import as bi
+
+    data = (Path(__file__).parent / "data" / "trade_republic_sample.csv").read_bytes()
+    rows, summary = bi.read_transactions(data, "export.csv")
+    assert summary["mode"] == "transactions" and summary["trades"] == 6
+    held = bi.positions(rows).set_index("isin")
+    assert held.loc["IE00B4L5Y983", "shares"] == 20 and held.loc["US0378331005", "shares"] == 3.5
+    assert "US5949181045" not in held.index                      # bought and sold again
+    assert bi.cash_estimate(rows) == pytest.approx(2327.62)
+    # the same table as Excel; a German semicolon file with decimal commas; a list of positions
+    buffer = io.BytesIO()
+    pd.read_csv(io.BytesIO(data)).to_excel(buffer, index=False)
+    assert bi.positions(bi.read_transactions(buffer.getvalue(), "export.xlsx")[0])["shares"].sum() == \
+        pytest.approx(23.501)
+    german = "Datum;Typ;ISIN;Wertpapier;Anzahl\n03.01.2025;Kauf;IE00B4L5Y983;World;20\n" \
+             "03.02.2025;Kauf;US0378331005;Apple;5,5\n03.03.2025;Verkauf;US0378331005;Apple;2\n"
+    rows, _ = bi.read_transactions(german.encode(), "de.csv")
+    assert bi.positions(rows).set_index("isin").loc["US0378331005", "shares"] == 3.5
+    assert rows["date"].iloc[0] == pd.Timestamp("2025-01-03")
+    listed = bi.positions(bi.read_transactions(b"ticker,shares\nAAPL,3\nEUNL.DE,10\n", "p.csv")[0])
+    assert dict(zip(listed["ticker"], listed["shares"])) == {"AAPL": 3, "EUNL.DE": 10}
+
+    # ISIN -> ticker: the built-in list, the saved map, and OpenFIGI (answer mocked)
+    monkeypatch.setattr(bi, "ISIN_MAP", tmp_path / "isin_map.csv")
+    assert bi.guess_tickers(["IE00B4L5Y983"], set())["IE00B4L5Y983"][0] == "EUNL.DE"
+    bi.save_map(pd.DataFrame({"isin": ["us0378331005"], "ticker": ["aapl"], "note": ["Apple"]}))
+    assert bi.guess_tickers(["US0378331005"], set()) == {"US0378331005": ("AAPL", "saved")}
+
+    answer = [{"data": [{"ticker": "APC", "exchCode": "GY", "name": "APPLE INC"},
+                        {"ticker": "AAPL", "exchCode": "US", "name": "APPLE INC"}]},
+              {"data": [{"ticker": "IWDA", "exchCode": "NA", "name": "ISHARES CORE MSCI WORLD"},
+                        {"ticker": "EUNL", "exchCode": "GY", "name": "ISHARES CORE MSCI WORLD"}]},
+              {"warning": "No identifier found."}]
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(bi.urllib.request, "urlopen", lambda *a, **k: Response(json.dumps(answer).encode()))
+    found = bi.openfigi(["US0378331005", "IE00B4L5Y983", "XX0000000000"], {"AAPL"})
+    assert found["US0378331005"][0] == "AAPL" and found["IE00B4L5Y983"][0] == "EUNL.DE"
+    assert "XX0000000000" not in found

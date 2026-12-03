@@ -14,7 +14,7 @@ from stockml.dashboard import loaders
 RUNS_DIR = Path("runs")
 
 STAGE_ICONS = {"queued": "⏳", "loading data": "📥", "training": "🏋️", "done": "✅",
-               "stopped": "⏹️", "failed": "❌", "crashed": "💥", "starting": "⏳"}
+               "stopped": "⏹️", "skipped": "⏭️", "failed": "❌", "crashed": "💥", "starting": "⏳"}
 
 
 def page_setup(title: str, icon: str = "📈", caption: str | None = None) -> None:

@@ -21,11 +21,44 @@ what should I hold now, and is switching worth it?*
 | holding period | days until you decide again; costs are paid once, returns earned over the period |
 | risk limit | maximum volatility (deterministic) or maximum CVaR (probabilistic) |
 | max weight, cash, whole shares | portfolio limits |
-| current portfolio | shares per ticker (table or CSV); tickers not in the data are left as they are |
+| current portfolio | shares per ticker, typed in or imported from a broker export (below) |
 
 Training now also forecasts the **newest day** in the dataset (split `live`, saved in
 `predictions.parquet` and `live_distribution.parquet`). For advice about tomorrow, update the
 dataset and train again; older experiments only reach the last test day.
+
+## Current portfolio: import and holdings outside the dataset
+
+**Trade Republic.** In the app: Profile → Account statements → Transaction export, whole
+period, CSV (an Excel copy of the same table works too). Each row is a booking; trades are
+`category = TRADING`, `type = BUY / SELL` (savings plans and saveback are BUYs), `symbol` is
+the ISIN and `shares` the quantity. A position is bought − sold per ISIN; positions sold to
+zero disappear. The cash balance is estimated as the sum of `amount` minus fees plus taxes:
+compare it with the app before using it as *new cash*.
+
+Other brokers: any CSV/Excel with an ISIN or ticker column and a quantity column is read
+(column names in English, German, Dutch or French; `;` and decimal commas are fine). With a
+buy/sell column it is read as transactions, without one as a list of positions.
+
+**ISIN → ticker.** The dataset uses tickers, brokers use ISINs. In order: the map you saved
+before (`data/isin_map.csv`, written when you click *Use these holdings*), a built-in list of
+common ETFs (e.g. `IE00B4L5Y983` → `EUNL.DE`), then *Look up missing tickers online*, which asks
+[OpenFIGI](https://www.openfigi.com/api) and prefers a ticker in the dataset, then a US listing,
+then a European exchange (Yahoo suffixes `.DE`, `.AS`, `.L`, ...). The ticker column stays
+editable; clear it to leave a position out.
+
+**Holdings outside the dataset** (index ETFs, stocks of other markets, crypto) have no
+forecast. Once their prices are saved (*Fetch prices*: Yahoo, adjusted for dividends,
+converted to USD like the stocks, stored with the benchmarks) they are:
+
+* **valued**: part of the money in total, so weights and the budget are right;
+* **in the risk**: their returns enter the PCA factor model, so the limit sees, e.g., that a
+  world ETF already moves with US large caps (with `risk_model: factorvae` the PCA model is
+  used instead, as FactorVAE has no exposures for them);
+* **never traded**: their weight is fixed in every choice (even above *max weight*), and their
+  expected return is 0 (no view).
+
+Without saved prices they are ignored, as before, and listed in the notes.
 
 ## Step 1 · Expected returns over the holding period
 

@@ -11,7 +11,7 @@ only.
 Kronos is not on PyPI. Install it next to this repo:
 
     git clone https://github.com/shiyu-coder/Kronos external/Kronos
-    pip install -r external/Kronos/requirements.txt
+    pip install -e ".[pretrained]"     # not Kronos's requirements.txt: it pins old pandas
 
 and set ``repo_path`` (default ``external/Kronos``). Weights are downloaded from
 Hugging Face: NeoQuasar/Kronos-mini | Kronos-small | Kronos-base.
@@ -35,26 +35,36 @@ class KronosModel(Predictor):
 
     def __init__(self, repo_path: str = "external/Kronos", model_id: str = "NeoQuasar/Kronos-small",
                  tokenizer_id: str = "NeoQuasar/Kronos-Tokenizer-base", context_length: int = 400,
-                 device: str = "cpu", sample_count: int = 1, max_days: int | None = 60, **_):
+                 device: str = "cpu", sample_count: int = 1, max_days: int | None = 60, batch_size: int = 64, **_):
         self.repo_path = Path(repo_path)
         self.model_id, self.tokenizer_id = model_id, tokenizer_id
         self.context_length = context_length
         self.device = device
         self.sample_count = sample_count
         self.max_days = max_days
+        self.batch_size = max(int(batch_size), 1)
 
     def fit(self, data: MarketData, logger) -> None:
-        if not self.repo_path.exists():
+        if not (self.repo_path / "model" / "kronos.py").exists():
             raise FileNotFoundError(
-                f"Kronos code not found at {self.repo_path}. "
-                "Run: git clone https://github.com/shiyu-coder/Kronos external/Kronos"
+                f"Kronos code not found at {self.repo_path.resolve()} (Kronos is not on PyPI). In the repo folder "
+                "run: git clone https://github.com/shiyu-coder/Kronos external/Kronos && "
+                "pip install einops safetensors huggingface_hub"
             )
         sys.path.insert(0, str(self.repo_path.resolve()))
-        from model import Kronos, KronosPredictor, KronosTokenizer  # from the Kronos repo
+        try:
+            from model import Kronos, KronosPredictor, KronosTokenizer  # from the Kronos repo
+        except ImportError as error:
+            raise ImportError(f"Kronos's code needs a package that is missing ({error}). Run: pip install -e "
+                              "\".[pretrained]\"  (or: pip install einops safetensors huggingface_hub)") from error
 
         logger.status("loading pretrained weights", model_id=self.model_id)
-        tokenizer = KronosTokenizer.from_pretrained(self.tokenizer_id)
-        model = Kronos.from_pretrained(self.model_id)
+        try:
+            tokenizer = KronosTokenizer.from_pretrained(self.tokenizer_id)
+            model = Kronos.from_pretrained(self.model_id)
+        except OSError as error:
+            raise OSError(f"Could not download {self.model_id} / {self.tokenizer_id} from Hugging Face ({error}). "
+                          "Check the internet connection and the model names.") from error
         self.predictor = KronosPredictor(model, tokenizer, device=self.device, max_context=512)
 
     def predict(self, data: MarketData, split: str) -> np.ndarray:
@@ -80,12 +90,15 @@ class KronosModel(Predictor):
             if not histories:
                 continue
 
-            forecasts = self.predictor.predict_batch(
-                df_list=[h.reset_index(drop=True) for h in histories],
-                x_timestamp_list=[pd.Series(h.index) for h in histories],
-                y_timestamp_list=[pd.Series([next_date]) for _ in histories],
-                pred_len=1, T=1.0, top_p=0.9, sample_count=self.sample_count, verbose=False,
-            )
+            forecasts = []
+            for first in range(0, len(histories), self.batch_size):   # batches keep memory in check
+                batch = histories[first: first + self.batch_size]
+                forecasts += self.predictor.predict_batch(
+                    df_list=[h.reset_index(drop=True) for h in batch],
+                    x_timestamp_list=[pd.Series(h.index) for h in batch],
+                    y_timestamp_list=[pd.Series([next_date]) for _ in batch],
+                    pred_len=1, T=1.0, top_p=0.9, sample_count=self.sample_count, verbose=False,
+                )
             for col, history, forecast in zip(columns, histories, forecasts):
                 scores[row, col] = forecast["close"].iloc[0] / history["close"].iloc[-1] - 1.0
         return scores

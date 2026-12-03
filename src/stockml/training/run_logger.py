@@ -34,14 +34,24 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+FINISH_FILE = "finish_requested"   # Monitor page: stop training now, keep the best weights, score the model
+SKIP_FILE = "skip_requested"       # Monitor page: abandon this model, go to the next
+
+
 class RunLogger:
     def __init__(self, run_dir: str | Path, fresh_logs: bool = True):
         self.dir = Path(run_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.started = time.time()
-        if fresh_logs:  # a model run starts with empty training curves
+        if fresh_logs:  # a model run starts with empty training curves and no old requests
             for name in ("epochs.jsonl", "steps.jsonl"):
                 (self.dir / name).write_text("")
+            for name in (FINISH_FILE, SKIP_FILE):
+                (self.dir / name).unlink(missing_ok=True)
+
+    def finish_requested(self) -> bool:
+        """True after "Finish now" on the Monitor page: stop training, keep the best weights so far."""
+        return (self.dir / FINISH_FILE).exists()
 
     def status(self, state: str, **extra: Any) -> None:
         """Overwrite status.json. Fields not given keep their last value (e.g. progress)."""

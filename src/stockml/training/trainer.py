@@ -94,11 +94,15 @@ class Trainer:
         best_score, best_state, bad_epochs, step = -np.inf, None, 0, 0
         n_batches, fit_started = len(loader), time.time()
 
+        finished_early = False
         for epoch in range(1, self.cfg.epochs + 1):
             started = time.time()
             self.net.train()
             losses = []
             for batch_number, batch in enumerate(loader, start=1):
+                if self.logger.finish_requested():      # "Finish now" on the Monitor page
+                    finished_early = True
+                    break
                 loss = self._loss(self._batch(batch))
                 self.optimizer.zero_grad()
                 loss.backward()
@@ -120,6 +124,8 @@ class Trainer:
                         seconds_left_max=elapsed / progress * (1 - progress),
                     )
 
+            if finished_early and best_state is not None:
+                break                     # keep the best epoch so far; skip the half-finished one
             valid = self.evaluate(data, "valid")
             score = valid["rank_ic"] if self.monitor == "rank_ic" else -valid["loss"]
             self.scheduler.step(valid["rank_ic"] if self.monitor == "rank_ic" else valid["loss"])
@@ -141,10 +147,15 @@ class Trainer:
                 valid_rank_ic=valid["rank_ic"], valid_loss=valid["loss"], epochs_without_improvement=bad_epochs,
                 best_valid_rank_ic=best_score if self.monitor == "rank_ic" else None,
             )
+            if finished_early:
+                break
             if bad_epochs >= self.cfg.patience:
                 self.logger.status("training", progress=1.0, stopped_early_at=epoch)
                 break
 
+        if finished_early:
+            self.logger.status("training", progress=1.0, finished_early_at=epoch)
+            print(f"  finished early at epoch {epoch} (Monitor page); keeping the best epoch so far", flush=True)
         if best_state is not None:
             self.net.load_state_dict(best_state)
 

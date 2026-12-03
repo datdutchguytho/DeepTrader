@@ -219,3 +219,34 @@ def test_format_duration():
     assert format_duration(7500) == "2 h 05 min"
     assert format_duration(100000) == "1 d 3 h"
     assert format_duration(None) == "" and format_duration(float("nan")) == ""
+
+
+def test_finish_now_keeps_a_usable_model(data, tmp_path):
+    """'Finish now' on the Monitor page: training stops at once and the model still predicts."""
+    from stockml.models.lightgbm_model import LightGBMModel
+    from stockml.training.run_logger import FINISH_FILE, RunLogger
+
+    logger = RunLogger(tmp_path / "lgb")
+    (tmp_path / "lgb" / FINISH_FILE).write_text("now")
+    model = LightGBMModel(num_boost_round=500)
+    model.fit(data, logger)
+    assert model.booster.current_iteration() <= 2
+    assert np.isfinite(model.predict(data, "test")).any()
+
+
+def test_advice_flags_bad_settings_and_fixes_them():
+    from stockml.advice import check, merge_fixes
+    from stockml.config import ExperimentConfig
+
+    cfg = ExperimentConfig()
+    cfg.models = {"master": {"d_model": 50}, "gru": {"foo": 1}, "lightgbm": {}}
+    cfg.train.patience = 40
+    advice = check(cfg, n_stocks=50, n_days=1500)
+    text = " ".join(a.message for a in advice)
+    assert advice[0].level == "error" and "not divisible" in advice[0].message
+    assert "Unknown hyper-parameter" in text and "patience" in text
+    fixes = merge_fixes(advice)
+    assert fixes["models"]["master"]["d_model"] % 4 == 0 and fixes["train"]["patience"] < 30
+    cfg.models["master"]["d_model"] = fixes["models"]["master"]["d_model"]
+    cfg.train.patience = fixes["train"]["patience"]
+    assert not [a for a in check(cfg, 50, 1500) if a.level == "error" and a.topic == "master"]

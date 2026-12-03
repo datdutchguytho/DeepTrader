@@ -16,6 +16,7 @@ import yaml
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 
 from stockml import jobs
+from stockml.advice import check, merge_fixes
 from stockml.config import (BacktestConfig, DataConfig, TrainConfig, config_from_dict, config_to_yaml,
                             describe, load_config, read_header)
 from stockml.dashboard.ui import RUNS_DIR, page_setup
@@ -40,6 +41,11 @@ config_path = st.selectbox(
 st.info(read_header(config_path) or "(no description in this file)", icon="📄")
 base = load_config(config_path)
 key = f"cfg_{config_path.name}"  # widgets reset when another config file is chosen
+
+# Suggestions accepted with "Apply" on the previous run: write them into the widgets' state
+# before the widgets are drawn (Streamlit does not allow changing a widget's value afterwards).
+for widget_key, value in st.session_state.pop(f"{key}_pending", {}).items():
+    st.session_state[widget_key] = value
 
 
 def setting(section, cls, name: str, label: str | None = None, column=st):
@@ -143,6 +149,44 @@ try:
 except (ValueError, TypeError) as error:
     st.error(f"Invalid settings: {error}")
     st.stop()
+
+
+# ------------------------------------------------------- checks and suggestions --
+if data_values["source"] == "dataset":
+    n_stocks, n_days = int(row["tickers"]), int(row["days"])
+elif data_values["source"] == "synthetic":
+    n_stocks, n_days = base.data.synthetic.n_stocks, base.data.synthetic.n_days
+else:
+    n_stocks = n_days = None
+advice = check(cfg, n_stocks, n_days)
+ICONS = {"error": "⛔", "warning": "⚠️", "tip": "💡"}
+counts = {lvl: sum(a.level == lvl for a in advice) for lvl in ICONS}
+title = ("Checks: " + ", ".join(f"{n} {lvl}{'s' if n > 1 else ''}" for lvl, n in counts.items() if n)
+         if advice else "Checks: nothing to report ✅")
+with st.expander(title, expanded=counts["error"] + counts["warning"] > 0):
+    sizes = f"{n_stocks} stocks × {n_days} days" if n_stocks else "unknown data size (CSV)"
+    st.caption(f"Rules of thumb for {sizes} and the chosen models. Suggestions are only applied when you "
+               "click the button.")
+    for a in advice:
+        fix = ""
+        if a.fix:
+            parts = [f"{k} → {v}" for section, values in a.fix.items() if section != "models"
+                     for k, v in values.items()]
+            parts += [f"{m}.{k} → {v}" for m, values in a.fix.get("models", {}).items() for k, v in values.items()]
+            fix = f"  \n*Suggested:* `{', '.join(parts)}`"
+        st.markdown(f"{ICONS[a.level]} **{a.topic}**: {a.message}{fix}")
+    fixes = merge_fixes(advice)
+    if any(fixes.values()) and st.button("Apply all suggestions"):
+        pending = {f"{key}_TrainConfig_{k}": v for k, v in fixes["train"].items()}
+        pending |= {f"{key}_DataConfig_{k}": v for k, v in fixes["data"].items()}
+        if fixes["models"]:
+            new_params = {m: {**(params.get(m) or {}), **fixes["models"].get(m, {})} for m in chosen}
+            pending[f"{key}_params_{'_'.join(chosen)}"] = yaml.safe_dump(
+                new_params, sort_keys=False, default_flow_style=None)
+        st.session_state[f"{key}_pending"] = pending
+        st.rerun()
+if counts["error"]:
+    st.error("Some models will fail with these settings (⛔ above). You can still start: the other models run.")
 
 with st.expander("The complete config (what will be run)"):
     st.code(config_to_yaml(cfg), language="yaml")

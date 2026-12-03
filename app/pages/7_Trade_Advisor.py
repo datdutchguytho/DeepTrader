@@ -9,7 +9,7 @@ import streamlit as st
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 from stockml.dashboard import charts, loaders
 from stockml.dashboard.ui import page_setup, pick_experiment, show
-from stockml.portfolio import advisor
+from stockml.portfolio import advisor, broker_import
 from stockml.portfolio.advisor import AdvisorSettings
 from stockml.portfolio.rates import BROKERS, current_rate
 from stockml.portfolio.selection import select_models
@@ -145,18 +145,105 @@ confidence = c[2].checkbox("MC-dropout confidence", False, help=spec["confidence
 
 # ------------------------------------------------------------ 4 · current holdings --
 st.subheader("4 · Current portfolio (optional)")
-st.caption("Number of shares per ticker. Leave empty to start from cash. Tickers must match the dataset.")
-upload = st.file_uploader("…or upload a CSV with columns `ticker, shares`", type="csv")
-start = pd.DataFrame({"ticker": pd.Series(dtype=str), "shares": pd.Series(dtype=float)})
-if upload is not None:
-    start = pd.read_csv(upload)
-    start.columns = [c.strip().lower() for c in start.columns]
-    start = start[["ticker", "shares"]]
-holdings_table = st.data_editor(start, num_rows="dynamic", width="stretch", key=f"holdings_{upload is not None}",
-                                column_config={"ticker": st.column_config.TextColumn("Ticker"),
-                                               "shares": st.column_config.NumberColumn("Shares", min_value=0.0)})
+universe = set(advisor.prices_wide(exp_dir).columns)
+EMPTY = pd.DataFrame({"ticker": pd.Series(dtype=str), "shares": pd.Series(dtype=float),
+                      "name": pd.Series(dtype=str)})
+if "advisor_holdings" not in st.session_state:
+    st.session_state["advisor_holdings"], st.session_state["advisor_holdings_version"] = EMPTY, 0
+
+typed, imported = st.tabs(["✏️ Holdings", "📥 Import from Trade Republic (or another broker)"])
+with imported:
+    st.caption("In the Trade Republic app: **Profile → Account statements → Transaction export**, choose the "
+               "whole period, download the CSV (an Excel copy of it works too). Positions are worked out from "
+               "the buys and sells. Other brokers' files work if they have an ISIN or ticker column and a "
+               "quantity column (and optionally buy/sell and date), or are a plain list of positions.")
+    upload = st.file_uploader("Transaction export or list of positions", type=["csv", "xlsx", "xls"],
+                              key="advisor_import_file")
+    if upload is not None:
+        try:
+            rows, summary = broker_import.read_transactions(upload.getvalue(), upload.name)
+        except Exception as error:  # show it on the page
+            st.error(f"Could not read {upload.name}: {error}")
+            rows = None
+        if rows is not None:
+            held = broker_import.positions(rows)
+            first, last = summary["first"], summary["last"]
+            period = f", {first:%d %b %Y} → {last:%d %b %Y}" if pd.notna(first) else ""
+            st.caption(f"{summary['rows']} rows read as {summary['mode']} ({summary['trades']} buys and sells"
+                       f"{period}) → {len(held)} positions. Recognised columns: "
+                       + ", ".join(f"{k} = `{v}`" for k, v in summary["columns"].items()))
+            cash = broker_import.cash_estimate(rows)
+            if cash is not None:
+                st.caption(f"Cash in the account, estimated from all bookings: **{cash:,.2f}**. Check it against "
+                           "the app and enter it as *New cash to invest* above if you want it invested.")
+            lookups = st.session_state.setdefault("advisor_figi", {})
+            guesses = broker_import.guess_tickers(held["isin"].tolist(), universe)
+            table = held[["isin", "name", "shares"]].copy()
+            table["ticker"] = [held["ticker"].iloc[i] or guesses.get(isin, lookups.get(isin, ("", "")))[0]
+                               for i, isin in enumerate(held["isin"])]
+            crypto = held["asset_class"].str.upper().eq("CRYPTO") & (held["isin"] == "")
+            table.loc[crypto, "ticker"] = table.loc[crypto, "ticker"] + "-USD"    # Yahoo's crypto symbols
+            table["ticker"] = table["ticker"].str.upper()
+            table["status"] = table["ticker"].map(broker_import.classify(table["ticker"].tolist(), universe))
+            st.write("Check the tickers. **In the dataset** = the models forecast it and the advisor may trade it. "
+                     "**Outside** (ETFs, other markets, crypto) = kept as is, but counted in your money and the "
+                     "risk once its prices are saved. Tickers are Yahoo Finance symbols (`EUNL.DE`, `VWCE.DE`, "
+                     "`AAPL`); clear the ticker to leave a position out.")
+            edited = st.data_editor(table, hide_index=True, width="stretch", key=f"import_{upload.name}",
+                                    disabled=["isin", "name", "shares", "status"], column_config={
+                                        "shares": st.column_config.NumberColumn("Shares", format="%.4f"),
+                                        "ticker": st.column_config.TextColumn("Ticker (editable)")})
+            missing = [i for i, t in zip(edited["isin"], edited["ticker"]) if i and not str(t).strip()]
+            c = st.columns(3)
+            if missing and c[0].button(f"🔎 Look up {len(missing)} missing ticker(s) online",
+                                       help="Asks OpenFIGI (free, by Bloomberg) which tickers belong to the "
+                                            "ISINs. Prefers a ticker in the dataset, then a US listing, then "
+                                            "European exchanges."):
+                try:
+                    with st.spinner("Asking OpenFIGI ..."):
+                        found = broker_import.openfigi(missing, universe)
+                    lookups.update(found)
+                    st.toast(f"Found {len(found)} of {len(missing)}.")
+                    st.session_state.pop(f"import_{upload.name}", None)
+                    st.rerun()
+                except Exception as error:  # no internet, rate limit
+                    st.error(f"Lookup failed: {error}")
+            if c[1].button("✅ Use these holdings", type="primary"):
+                use = edited[edited["ticker"].astype(str).str.strip() != ""]
+                broker_import.save_map(use.assign(note=use["name"])[["isin", "ticker", "note"]])
+                st.session_state["advisor_holdings"] = use[["ticker", "shares", "name"]].reset_index(drop=True)
+                st.session_state["advisor_holdings_version"] += 1
+                st.toast("Holdings replaced; the ISIN → ticker choices are saved for next time.")
+                st.rerun()
+
+with typed:
+    st.caption("Number of shares per ticker; leave empty to start from cash. Tickers in the dataset can be "
+               "traded. Others (an ETF like `EUNL.DE`) are kept as they are once their prices are saved below.")
+    holdings_table = st.data_editor(
+        st.session_state["advisor_holdings"], num_rows="dynamic", width="stretch", hide_index=True,
+        key=f"holdings_{st.session_state['advisor_holdings_version']}",
+        column_config={"ticker": st.column_config.TextColumn("Ticker"),
+                       "shares": st.column_config.NumberColumn("Shares", min_value=0.0, format="%.4f"),
+                       "name": st.column_config.TextColumn("Name (optional)")})
 holdings = {str(t).strip().upper(): float(q) for t, q in zip(holdings_table["ticker"], holdings_table["shares"])
             if isinstance(t, str) and t.strip() and pd.notna(q) and q > 0}
+status_of = broker_import.classify(list(holdings), universe)
+outside = [t for t, state in status_of.items() if state.startswith("outside")]
+without_prices = [t for t in outside if status_of[t] == "outside, no prices yet"]
+if outside:
+    with typed:
+        st.caption(f"In the dataset: {sum(v == 'in the dataset' for v in status_of.values())} · outside: "
+                   + ", ".join(f"{t} ({'prices saved' if t not in without_prices else 'no prices yet'})"
+                               for t in outside))
+        if without_prices and st.button(f"⬇️ Fetch prices for {', '.join(without_prices)} (Yahoo Finance)",
+                                        help="Daily prices adjusted for dividends, converted to the dataset's "
+                                             "currency (USD), saved with the benchmarks. Needs internet."):
+            with st.spinner("Downloading ..."):
+                st.session_state["advisor_fetch_report"] = broker_import.fetch_prices(without_prices)
+            st.rerun()
+with typed:
+    for ticker, message in st.session_state.pop("advisor_fetch_report", {}).items():
+        (st.success if message.startswith("ok") else st.error)(f"{ticker}: {message}")
 
 settings = AdvisorSettings(
     models=models, method=method, budget=budget, cost_bps=cost_bps, fee_per_trade=fee, horizon_days=int(horizon),

@@ -40,7 +40,7 @@ from stockml.data.dataset import MarketData, build_market_data, live_view
 from stockml.evaluation import evaluate, predictions_frame
 from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
 from stockml.models import build_predictor
-from stockml.training.run_logger import RunLogger
+from stockml.training.run_logger import SKIP_FILE, RunLogger
 
 
 def save_experiment_info(exp_dir: Path, cfg: ExperimentConfig, data: MarketData) -> None:
@@ -171,11 +171,18 @@ def launch_worker(exp_dir: Path, name: str, status: ExperimentStatus) -> None:
     process = subprocess.Popen(command)
     status.update(current=name, worker_pid=process.pid, stage="training")
     code = process.wait()
+    if (exp_dir / name / SKIP_FILE).exists():   # "Skip" on the Monitor page
+        RunLogger(exp_dir / name, fresh_logs=False).status("skipped", error="skipped from the Monitor page")
+        print(f"  {name:22s} skipped", flush=True)
+        return
     if code != 0:
         # The process died without reporting (e.g. a native crash or out of memory).
         status_file = exp_dir / name / "status.json"
         if not status_file.exists() or '"failed"' not in status_file.read_text():
-            RunLogger(exp_dir / name).status("failed", error=f"worker process exited with code {code}")
+            why = {-9: " (killed by the system, usually because it ran out of memory: try fewer stocks, a "
+                       "smaller batch_size or a smaller model)", 137: " (killed, usually out of memory)",
+                   -11: " (crashed inside a library: segmentation fault)"}.get(code, "")
+            RunLogger(exp_dir / name).status("failed", error=f"worker process exited with code {code}{why}")
         print(f"  {name:22s} FAILED: worker process exited with code {code}", flush=True)
 
 

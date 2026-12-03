@@ -173,6 +173,11 @@ class Market:
     risk: RiskModel         # daily factor risk model
     signal: pd.Series
     notes: list[str]
+    locked: np.ndarray | None = None   # True = held outside the dataset (an ETF, ...): never traded
+
+    def __post_init__(self):
+        if self.locked is None:
+            self.locked = np.zeros(len(self.tickers), dtype=bool)
 
 
 def _splits_with_predictions(exp_dir: Path, model: str, wanted: list[str]) -> list[str]:
@@ -202,11 +207,20 @@ class Context:
     both get each day's ``Market`` from here, so both make exactly the same decision.
     """
 
-    def __init__(self, exp_dir: Path, s: AdvisorSettings, splits: tuple[str, ...] = ("test", "live")):
+    def __init__(self, exp_dir: Path, s: AdvisorSettings, splits: tuple[str, ...] = ("test", "live"),
+                 outside: list[str] = ()):
         self.exp_dir, self.s = Path(exp_dir), s
         if not s.models:
             raise ValueError("Choose at least one model.")
         self.close = prices_wide(self.exp_dir)
+        # Holdings outside the dataset (ETFs, ...): their saved prices, on the dataset's days.
+        # They are valued and part of the risk, but have no forecast and are never traded.
+        self.outside = [t for t in outside if t not in self.close.columns]
+        if self.outside:
+            from stockml.data.benchmarks import load_benchmark
+            extra = pd.concat([load_benchmark(t).rename(t) for t in self.outside], axis=1)
+            extra = extra.reindex(extra.index.union(self.close.index)).ffill(limit=5).reindex(self.close.index)
+            self.close = pd.concat([self.close, extra], axis=1)
         self.returns = self.close.pct_change(fill_method=None)
         self.realised = self.returns.rolling(60, min_periods=30).std()
         splits = _splits_with_predictions(self.exp_dir, s.models[0], list(splits))
@@ -241,8 +255,14 @@ class Context:
         keep = list(signal.sort_values(ascending=False).index[: s.candidates])
         keep += [t for t in held if t in signal.index and t not in keep]
         signal = signal.loc[keep]
+        outside = [t for t in held if t in self.outside and pd.notna(price_today.get(t))]
+        signal = pd.concat([signal, pd.Series(0.0, index=outside)])   # no forecast: a neutral score
         tickers = list(signal.index)
+        locked = np.isin(tickers, outside)
         notes = []
+        if outside:
+            notes.append(f"held outside the dataset, kept as they are (no forecast, but in the risk): "
+                         f"{', '.join(outside)}")
 
         realised = self.realised.loc[date].reindex(tickers)
         vol = realised.fillna(realised.median() if realised.notna().any() else 0.02)
@@ -264,7 +284,10 @@ class Context:
                 notes.append("the blend showed no skill on the validation period: expected returns are zero, "
                              "so the result is the lowest-risk portfolio")
 
-        if self.factorvae:
+        if self.factorvae and locked.any():
+            risk = pca_risk(self.returns, date, tickers, vol, n_factors=10, window=250)
+            notes.append("co-movement from 10 PCA factors (FactorVAE has no exposures for the outside holdings)")
+        elif self.factorvae:
             source = next((r for r in self.factorvae.values() if date in r.day), None)
             if source is None:
                 raise KeyError(f"FactorVAE has no risk forecast for {date.date()}.")
@@ -275,7 +298,7 @@ class Context:
             notes.append("co-movement from 10 PCA factors of the last 250 days")
 
         return Market(tickers, price_today.reindex(tickers).to_numpy(float), np.asarray(mu, float),
-                      vol.to_numpy(float), df.to_numpy(float), risk, signal, notes)
+                      vol.to_numpy(float), df.to_numpy(float), risk, signal, notes, locked)
 
 
 def build_market(exp_dir: Path, s: AdvisorSettings, date, held: list[str]) -> Market:
@@ -330,6 +353,8 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
     invested = max(invested, float(current[frozen].sum()))
     constraints.append(cp.sum(w) <= invested if s.allow_cash else cp.sum(w) == invested)
     if frozen.any():
+        upper = np.where(frozen, np.maximum(upper, current), upper)
+        constraints[1] = w <= upper
         constraints.append(w[frozen] == current[frozen])
     # Everything in percent: returns of ~0.01% and variances of ~0.0001 are badly scaled for the solver.
     # Returns above cash: money in cash earns the interest rate, so a stock must beat that.
@@ -407,8 +432,9 @@ class Trader:
         self.invested = max(1.0 - 2 * self.cost - s.fee_per_trade * min(len(self.price), 50) / self.capital, 0.5)
 
     def ideal(self) -> np.ndarray:
-        return optimise(self.market, self.s, self.current, self.scenarios, cost=0.0, invested=self.invested,
-                        keep_bigger=False)
+        locked = self.market.locked if self.market.locked.any() else None
+        return optimise(self.market, self.s, self.current, self.scenarios, cost=0.0, frozen=locked,
+                        invested=self.invested, keep_bigger=False)
 
     def cost_aware(self, frozen: np.ndarray | None = None) -> np.ndarray:
         """Optimise with proportional costs; then drop trades that are too small for the fixed fee.
@@ -420,6 +446,7 @@ class Trader:
         """
         s, market, current, capital, cost = self.s, self.market, self.current, self.capital, self.cost
         frozen = np.zeros(len(current), dtype=bool) if frozen is None else frozen.copy()
+        frozen |= market.locked
         weights = optimise(market, s, current, self.scenarios, cost=cost, frozen=frozen, invested=self.invested)
         for _ in range(5):
             delta = weights - current
@@ -483,6 +510,21 @@ def evaluate_choice(choice: Choice, capital: float, scenarios: np.ndarray, hold_
     return out
 
 
+def saved_outside(exp_dir: Path, holdings: dict[str, float]) -> list[str]:
+    """Held tickers that are not in the dataset but have saved prices (Data page / Trade Advisor)."""
+    from stockml.data.benchmarks import _path
+
+    columns = set(prices_wide(exp_dir).columns)
+    out = []
+    for ticker, shares in holdings.items():
+        try:
+            if shares > 0 and ticker not in columns and _path(ticker).exists():
+                out.append(ticker)
+        except ValueError:
+            continue
+    return out
+
+
 def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=None) -> dict:
     """The full advice: market, choices, their outcomes, a trade list and a recommendation.
 
@@ -496,14 +538,15 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
         raise ValueError("The chosen models have no forecasts in common.")
     date = pd.Timestamp(date) if date is not None else dates[-1]
 
-    context = Context(exp_dir, s)
+    context = Context(exp_dir, s, outside=saved_outside(exp_dir, holdings))
     close = context.close
     known = {t: q for t, q in holdings.items() if t in close.columns and q > 0}
     unknown = sorted(t for t, q in holdings.items() if t not in close.columns and q > 0)
     market = context.market(date, list(known))
     outside = {t: q for t, q in known.items() if t not in market.tickers}  # e.g. no forecast that day
     if unknown:
-        market.notes.append(f"not in the data, left unchanged: {', '.join(unknown)}")
+        market.notes.append(f"not in the data and no saved prices, ignored (not counted in the money or the "
+                            f"risk): {', '.join(unknown)}. Fetch their prices under 'Current portfolio'.")
     if outside:
         market.notes.append(f"no forecast on this date, left unchanged: {', '.join(outside)}")
 

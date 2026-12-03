@@ -53,7 +53,15 @@ class LightGBMModel(Predictor):
 
         start = time.time()
 
+        best = {"iteration": 0, "loss": np.inf, "results": []}
+
         def log_progress(env: lgb.callback.CallbackEnv) -> None:
+            valid_loss = [v for name, _, v, _ in env.evaluation_result_list if name == "valid"]
+            if valid_loss and valid_loss[0] < best["loss"]:
+                best.update(iteration=env.iteration + 1, loss=valid_loss[0], results=env.evaluation_result_list)
+            if logger.finish_requested():   # "Finish now" on the Monitor page: keep the best round so far
+                raise lgb.callback.EarlyStopException(best["iteration"] or env.iteration + 1,
+                                                      best["results"] or env.evaluation_result_list)
             # Report every 10 rounds so the dashboard can draw a live learning curve.
             if env.iteration % 10 == 0:
                 scores = {f"{data_name}_loss": value for data_name, _, value, _ in env.evaluation_result_list}

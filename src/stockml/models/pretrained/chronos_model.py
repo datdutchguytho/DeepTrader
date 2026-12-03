@@ -28,11 +28,12 @@ class ChronosModel(Predictor):
     name = "chronos"
 
     def __init__(self, model_id: str = "amazon/chronos-bolt-small", context_length: int = 256,
-                 device: str = "cpu", max_days: int | None = None, **_):
+                 device: str = "cpu", max_days: int | None = None, batch_size: int = 256, **_):
         self.model_id = model_id
         self.context_length = context_length
         self.device = device
         self.max_days = max_days
+        self.batch_size = max(int(batch_size), 1)
         self.pipeline = None
 
     def fit(self, data: MarketData, logger) -> None:
@@ -41,9 +42,15 @@ class ChronosModel(Predictor):
         except ImportError as error:
             raise ImportError('Chronos is not installed: pip install "chronos-forecasting>=1.4"') from error
         logger.status("loading pretrained weights", model_id=self.model_id)
-        self.pipeline = BaseChronosPipeline.from_pretrained(
-            self.model_id, device_map=self.device, torch_dtype=torch.float32
-        )
+        try:
+            self.pipeline = BaseChronosPipeline.from_pretrained(self.model_id, device_map=self.device,
+                                                                dtype=torch.float32)
+        except TypeError:   # older transformers call it torch_dtype
+            self.pipeline = BaseChronosPipeline.from_pretrained(self.model_id, device_map=self.device,
+                                                                torch_dtype=torch.float32)
+        except OSError as error:
+            raise OSError(f"Could not download {self.model_id} from Hugging Face ({error}). Check the internet "
+                          "connection, or that the model name is right.") from error
 
     def predict(self, data: MarketData, split: str) -> np.ndarray:
         close = wide_prices(data, "close").ffill().to_numpy()
@@ -58,11 +65,17 @@ class ChronosModel(Predictor):
                 continue
             start = max(0, t - self.context_length + 1)
             context = torch.tensor(close[start: t + 1].T, dtype=torch.float32)   # (N, context)
-            # Chronos treats NaN as missing values, so late-listing stocks are fine.
-            quantiles, _ = self.pipeline.predict_quantiles(
-                context=context, prediction_length=1, quantile_levels=[0.1, 0.5, 0.9]
-            )
-            q = quantiles[:, 0, :].numpy() / close[t][:, None] - 1.0           # (N, 3) as returns
+            # Chronos treats NaN as missing values, so late-listing stocks are fine. The first
+            # argument is passed by position: it is called "context" in chronos-forecasting 1.x
+            # and "inputs" in 2.x. Stocks go in batches to keep memory in check.
+            parts = []
+            for first in range(0, len(context), self.batch_size):
+                quantiles, _ = self.pipeline.predict_quantiles(
+                    context[first: first + self.batch_size], prediction_length=1, quantile_levels=[0.1, 0.5, 0.9]
+                )
+                parts.append(torch.as_tensor(quantiles)[:, 0, :].float().cpu().numpy())
+            with np.errstate(invalid="ignore", divide="ignore"):
+                q = np.concatenate(parts) / close[t][:, None] - 1.0              # (N, 3) as returns
             scores[row] = q[:, 1]
             # For a normal distribution the 10%-90% range is 2 x 1.2816 standard deviations.
             scale[row] = np.maximum((q[:, 2] - q[:, 0]) / (2 * 1.2816), 1e-5)
