@@ -228,3 +228,19 @@ def test_portfolio_config_to_cli_round_trip():
     cfg = PortfolioConfig(name="x", models=["a", "b"], whole_shares=False, cash_interest="ecb", benchmarks=[])
     args = cfg.to_cli()
     assert "--no-whole-shares" in args and args[args.index("--models") + 1:args.index("--models") + 3] == ["a", "b"]
+
+
+def test_auto_select_drops_models_without_skill(experiment):
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+    from stockml.portfolio.selection import select_models
+
+    result = select_models(experiment, ["reversal", "ewma_vol"], horizon=5)
+    table = result["table"].set_index("model")
+    assert set(result["selected"]) <= {"reversal", "ewma_vol"}
+    assert all(table.loc[m, "selected"] for m in result["selected"])
+    assert table["decision"].astype(bool).all()          # every model has a reason
+    out = run_portfolio(experiment, PortfolioConfig(name="auto", models=["reversal", "ewma_vol"], auto_select=True,
+                                                    min_t=-100, rebalance_every=10, last_days=40))
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["auto_selected"] and summary["blend"] and (out / "selection.parquet").exists()

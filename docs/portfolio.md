@@ -25,6 +25,22 @@ past returns / FactorVAE ─────────────► 3 risk model
 * The z-scores are averaged across models; optional exponential smoothing over days
   (`smoothing_halflife`) reduces trading.
 
+### Choosing the blend automatically (`selection.py`)
+
+Tick *Choose the blend automatically* (or `--auto-select`): the models you list become the
+pool, and the blend is picked on the **validation** period only:
+
+1. **Skill filter**: keep a model if its next-day rank IC is positive with a t-statistic of
+   at least `min_t` (default 2: unlikely to be luck), and its IC summed over the holding
+   period is still positive (the signal does not reverse before the next rebalance).
+2. **Forward selection**: start with the best model, then add the model that raises the
+   blend's IC most, as long as it raises it by at least 2%. A model that repeats what is
+   already in the blend, or adds noise, stays out.
+
+The Results tab shows each model's numbers and the reason it was kept or left out. Since
+the test period is never looked at, the backtest stays an honest check of the choice.
+On the Trade Advisor page, the *✨ Choose automatically* button does the same.
+
 ## 2 · Expected returns: Grinold's rule
 
 ```

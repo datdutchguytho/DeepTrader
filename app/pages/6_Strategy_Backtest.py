@@ -111,8 +111,13 @@ with tab_new:
         models = st.multiselect("Models to blend", rankers, default=[m for m in ("lightgbm", "gru", "cross_attention")
                                                                      if m in rankers] or rankers[:1],
                                 help=help_of("models"))
-        each_model = st.checkbox("Also test each model alone (one extra backtest per model)", False,
-                                 help=help_of("each_model"))
+        c = st.columns(2)
+        auto_select = c[0].checkbox("Choose the blend automatically (validation period)", False,
+                                    help=help_of("auto_select") + ". The chosen models and the reasons are shown "
+                                         "on the Results tab. Only the validation period is used, so the test "
+                                         "period stays an honest check.")
+        each_model = c[1].checkbox("Also test each model alone (one extra backtest per model)", False,
+                                   help=help_of("each_model"))
         c = st.columns(4)
         benchmark_choice = c[0].multiselect("Compare with (benchmarks)", available,
                                             default=[t for t in ("SPY", "URTH") if t in available],
@@ -172,14 +177,15 @@ with tab_new:
         submitted = st.form_submit_button("▶ Run backtest", type="primary")
 
     if submitted:
-        name = name.strip() or f"{'_'.join(models[:3]) or 'portfolio'}_{method[:5]}_{rebalance_every}d"
+        name = name.strip() or (f"auto_{method[:5]}_{rebalance_every}d" if auto_select else
+                                f"{'_'.join(models[:3]) or 'portfolio'}_{method[:5]}_{rebalance_every}d")
         if not models:
             st.error("Choose at least one model.")
         elif method == "probabilistic" and not with_distribution:
             st.error("The probabilistic method needs a distribution model (e.g. garch) in this experiment.")
         else:
             launch(PortfolioConfig(
-                name=name, models=models, split=split, last_days=last_days, benchmarks=benchmark_choice,
+                name=name, models=models, auto_select=auto_select, split=split, last_days=last_days, benchmarks=benchmark_choice,
                 each_model=each_model, rebalance_every=rebalance_every, method=method, budget=budget,
                 cost_bps=cost_bps, fee_per_trade=fee, max_volatility=max_vol, max_cvar=max_cvar,
                 max_weight=max_weight, allow_cash=allow_cash, cash_interest=cash_interest, cash_rate=cash_rate,
@@ -215,7 +221,26 @@ with tab_results:
     if "method" not in config:
         st.warning("This backtest was made with an older version (percentages, no fixed fees, not the "
                    "Trade Advisor's decision). Run it again to compare it with the current method.")
-    st.caption(f"Models: {', '.join(config['models'])} · {config.get('method', config.get('style', ''))} · "
+    blend_models = summary.get("blend", config["models"])
+    if summary.get("auto_selected"):
+        st.success(f"**Blend chosen on the validation period:** {', '.join(blend_models)} "
+                   f"(from {', '.join(config['models'])}).")
+        selection = frame(out / "selection.parquet")
+        if not selection.empty:
+            with st.expander("Why these models?", expanded=False):
+                st.caption("Next-day rank IC on the validation period, its t-statistic (≥ 2: unlikely to be "
+                           "luck), and the IC summed over the holding period (must stay positive). Models that "
+                           "pass are added one by one, best first, only while the blend's IC improves.")
+                st.dataframe(selection, hide_index=True, width="stretch", column_config={
+                    "ic": st.column_config.NumberColumn("IC next day", format="%+.4f"),
+                    "t_stat": st.column_config.NumberColumn("t-stat", format="%.1f"),
+                    "ic_ir": st.column_config.NumberColumn("IC / std", format="%.2f"),
+                    "holding_ic": st.column_config.NumberColumn("IC over holding period", format="%.3f"),
+                    "skill": st.column_config.CheckboxColumn("Passes filter"),
+                    "selected": st.column_config.CheckboxColumn("In blend"),
+                    "decision": st.column_config.TextColumn("Decision", width="large"),
+                })
+    st.caption(f"Models: {', '.join(blend_models)} · {config.get('method', config.get('style', ''))} · "
                f"period {config['split']} · rebalance every {config['rebalance_every']} day(s) · costs "
                f"{config['cost_bps']} bps + {config.get('fee_per_trade', 0):g} per trade · interest on cash: "
                f"{config.get('cash_interest', 'none')} · IC summed over the "

@@ -12,6 +12,7 @@ from stockml.dashboard.ui import page_setup, pick_experiment, show
 from stockml.portfolio import advisor
 from stockml.portfolio.advisor import AdvisorSettings
 from stockml.portfolio.rates import BROKERS, current_rate
+from stockml.portfolio.selection import select_models
 
 page_setup("Trade Advisor", "🧮", "What to buy and sell now: the best portfolio from the newest forecasts for "
                                  "your budget, trading costs and current holdings, and whether switching is worth "
@@ -33,8 +34,34 @@ defaults = AdvisorSettings()
 
 # ------------------------------------------------------------------ 1 · forecasts --
 st.subheader("1 · Forecasts")
-models = st.multiselect("Models to blend", rankers, help=spec["models"],
-                        default=[m for m in ("lightgbm", "gru", "cross_attention") if m in rankers] or rankers[:1])
+st.session_state["advisor_models"] = [m for m in st.session_state.get("advisor_models", []) if m in rankers] \
+    or [m for m in ("lightgbm", "gru", "cross_attention") if m in rankers] or rankers[:1]
+c = st.columns([4, 1])
+with c[1]:
+    st.write("")
+    if st.button("✨ Choose automatically", help="Pick the blend on the validation period: drop models without "
+                                                "significant skill (t-stat < 2), then add models one by one only "
+                                                "while they improve the blend's IC. Uses all ranking models."):
+        with st.spinner("Measuring each model on the validation period ..."):
+            result = select_models(exp_dir, rankers, horizon=int(st.session_state.get("advisor_horizon",
+                                                                                         defaults.horizon_days)))
+        st.session_state["advisor_selection"] = result
+        if result["selected"]:
+            st.session_state["advisor_models"] = result["selected"]
+        st.rerun()
+models = c[0].multiselect("Models to blend", rankers, help=spec["models"], key="advisor_models")
+if "advisor_selection" in st.session_state:
+    result = st.session_state["advisor_selection"]
+    with st.expander(f"Automatic choice: {', '.join(result['selected']) or 'no model with skill'}"):
+        st.dataframe(result["table"], hide_index=True, width="stretch", column_config={
+            "ic": st.column_config.NumberColumn("IC next day", format="%+.4f"),
+            "t_stat": st.column_config.NumberColumn("t-stat", format="%.1f"),
+            "ic_ir": st.column_config.NumberColumn("IC / std", format="%.2f"),
+            "holding_ic": st.column_config.NumberColumn("IC over holding period", format="%.3f"),
+            "skill": st.column_config.CheckboxColumn("Passes filter"),
+            "selected": st.column_config.CheckboxColumn("In blend"),
+            "decision": st.column_config.TextColumn("Decision", width="large"),
+        })
 if not models:
     st.stop()
 dates, live = advisor.decision_dates(exp_dir, models)
@@ -92,7 +119,8 @@ cost_bps = c[1].number_input("Cost per trade (bps of value)", 0.0, 200.0, float(
                              help=spec["cost_bps"])
 fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, float(preset.get("fee_per_trade", 1.0)),
                         help=spec["fee_per_trade"])
-horizon = c[3].number_input("Holding period (trading days)", 1, 60, defaults.horizon_days, help=spec["horizon_days"])
+horizon = c[3].number_input("Holding period (trading days)", 1, 60, defaults.horizon_days, help=spec["horizon_days"],
+                             key="advisor_horizon")
 c = st.columns(4)
 if method == "deterministic":
     max_vol = c[0].number_input("Max volatility (annual)", 0.01, 1.0, defaults.max_volatility, format="%.2f",

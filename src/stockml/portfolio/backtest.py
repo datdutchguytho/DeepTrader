@@ -30,6 +30,7 @@ import pandas as pd
 
 from stockml.portfolio.advisor import Context, Trader, simulate
 from stockml.portfolio.rates import cash_rates
+from stockml.portfolio.selection import select_models
 from stockml.portfolio.config import PortfolioConfig
 
 TRADING_DAYS = 252
@@ -208,7 +209,17 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         raise ValueError("Choose at least one model.")
 
     s = cfg.advisor_settings()
-    print(f"Preparing {', '.join(cfg.models)} ({s.method}) ...", flush=True)
+    pool, selection = list(cfg.models), None
+    if cfg.auto_select:
+        selection = select_models(exp_dir, pool, horizon=cfg.rebalance_every, min_t=cfg.min_t)
+        if not selection["selected"]:
+            raise ValueError("No model shows positive skill on the validation period.")
+        selection["table"].to_parquet(out / "selection.parquet")
+        s = replace(s, models=selection["selected"])
+        print(f"Chosen on the validation period: {', '.join(s.models)} (from {', '.join(pool)})", flush=True)
+        for _, r in selection["table"].iterrows():
+            print(f"  {r['model']:<18} IC {r['ic']:+.4f}  t {r['t_stat']:5.1f}  {r['decision']}", flush=True)
+    print(f"Preparing {', '.join(s.models)} ({s.method}) ...", flush=True)
     context = Context(exp_dir, s, splits=(cfg.split,))
     print(f"IC of the blend on the validation period: next day {context.ic_next_day:+.4f}, summed over a "
           f"{cfg.rebalance_every}-day holding period {context.cumulative_ic:.4f}", flush=True)
@@ -221,7 +232,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     if rates.max() > 0:
         print(f"Interest on cash: {cfg.cash_interest}, {rates.min():.2%} to {rates.max():.2%} per year", flush=True)
 
-    singles = list(cfg.models) if cfg.each_model and len(cfg.models) > 1 else []
+    singles = pool if cfg.each_model and len(pool) > 1 else []
     n_decisions = len(range(0, len(dates), cfg.rebalance_every))
     progress = Progress(out, n_decisions * (1 + len(singles)))
 
@@ -233,6 +244,13 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # 2. every model on its own, same settings: what does each add?
     ic_single = {}
     for model in singles:
+        if list(s.models) == [model]:            # the blend is this model: same result
+            for c in ("net", "gross", "turnover", "cost", "trades", "value"):
+                daily[f"{model}_{c}"] = blend[c].to_numpy()
+            ic_single[model] = {"next_day": context.ic_next_day, "holding_period": context.cumulative_ic}
+            names.append(model)
+            progress.done += n_decisions
+            continue
         alone = replace(s, models=[model])
         ctx = Context(exp_dir, alone, splits=(cfg.split,))
         ic_single[model] = {"next_day": ctx.ic_next_day, "holding_period": ctx.cumulative_ic}
@@ -272,6 +290,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     years = len(daily) / TRADING_DAYS
     summary = {"ic_validation": context.ic_next_day, "ic_holding_period": context.cumulative_ic,
                "ic_used": context.cumulative_ic, "ic_single": ic_single, "models_alone": singles,
+               "blend": list(s.models), "auto_selected": selection is not None,
                "strategies": {}}
     for name in names:
         stats = performance(daily[f"{name}_net"])

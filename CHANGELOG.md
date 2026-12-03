@@ -2,6 +2,10 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Automatic blend selection** on the validation period (`auto_select`): drop models
+  without significant next-day IC (t ≥ 2) or whose signal reverses over the holding
+  period, then add models one by one only while they improve the blend. Strategy Backtest
+  checkbox and Trade Advisor button, with the reason for every model.
 * Pages renamed: **Portfolio → Strategy Backtest** (how the advice would have done) and
   **Optimiser → Trade Advisor** (what to do now).
 * **Interest on cash**: none, fixed, or the ECB deposit rate of each day (as Trade Republic

@@ -21,6 +21,10 @@ class PortfolioConfig:
     last_days: int = opt(0, "backtest only the last N trading days of the period (252 = the last year); 0 = all")
     benchmarks: list[str] = opt([], "index funds to compare with, e.g. SPY (S&P 500) or URTH (MSCI World); add "
                                     "them on the Data page, Benchmarks tab")
+    auto_select: bool = opt(False, "choose the blend automatically from 'models' on the validation period: "
+                                   "drop models without significant skill, then add models only while they "
+                                   "improve the blend")
+    min_t: float = opt(2.0, "auto_select: minimum t-statistic of a model's validation IC (2 = unlikely luck)")
     each_model: bool = opt(False, "also backtest every model on its own (same settings), to see what each "
                                   "one adds to the blend")
     rebalance_every: int = opt(21, "trading days between decisions (1 = daily, 5 = weekly, 21 = monthly); also "
