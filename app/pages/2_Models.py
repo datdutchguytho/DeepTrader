@@ -259,3 +259,125 @@ c[2].caption(("**Unsaved changes.** " if unsaved else "All changes saved. ")
 if st.session_state.ms_saved:
     with st.expander("Saved settings file"):
         st.code(model_settings.PATH.read_text() if model_settings.PATH.exists() else "", language="yaml")
+
+# ------------------------------------------------------------------ tuning --
+st.divider()
+st.subheader("🎯 Find good settings automatically")
+import json  # noqa: E402
+import time  # noqa: E402
+
+from stockml import jobs, tuning  # noqa: E402
+from stockml.dashboard import loaders  # noqa: E402
+from stockml.dashboard.ui import RUNS_DIR  # noqa: E402
+
+try:
+    space = tuning.search_space(model)
+except ValueError:
+    space = {}
+experiments = [p for p in loaders.list_experiments(RUNS_DIR) if (p / "config.json").exists()]
+if not space:
+    st.caption(f"{model} has no settings worth searching.")
+elif not experiments:
+    st.caption("Tuning uses the data of an experiment: train one on the Train page first.")
+else:
+    st.caption(f"Random search over {', '.join(f'`{n}`' for n in space)}: every trial trains {model} on an "
+               "experiment's training period and is judged by its **validation** rank IC (the test period is "
+               "never looked at). Trial 1 is the current settings, so you see what tuning gains, and the result "
+               "says how much of the gain luck alone would explain. Docs → Walk-forward testing → Tuning.")
+    names = [p.name for p in experiments]
+    current = st.session_state.get("experiment")
+    c = st.columns([3, 1, 1, 1])
+    exp_name = c[0].selectbox("Data and settings of experiment", names,
+                              index=names.index(current) if current in names else 0, key="tune_exp")
+    exp_dir = RUNS_DIR / exp_name
+    n_trials = c[1].number_input("Trials", 2, 500, 20, key="tune_trials")
+    minutes = c[2].number_input("Time limit (min, 0 = none)", 0, 10_000, 0, key="tune_minutes")
+    with c[3]:
+        st.write("")
+        start = st.button("▶ Start tuning", type="primary", width="stretch", key="tune_start")
+    root = exp_dir / "tuning"
+    if start:
+        out = root / f"{model}_{time.strftime('%Y%m%d_%H%M%S')}"
+        out.mkdir(parents=True, exist_ok=True)
+        pid = jobs.launch(["-m", "stockml.tuning", "--exp-dir", str(exp_dir), "--model", model,
+                           "--trials", str(int(n_trials)), "--max-minutes", str(minutes), "--out", str(out)],
+                          out / "run.log")
+        (out / "job.json").write_text(json.dumps({"pid": pid}))
+        st.session_state["tune_run"] = out.name
+        st.session_state[f"tune_pick_{model}_{exp_name}"] = out.name      # show the new run
+        st.rerun()
+    runs = sorted((p for p in root.glob(f"{model}_*") if p.is_dir()), reverse=True) if root.exists() else []
+    if runs:
+        chosen = st.session_state.get("tune_run")
+        run = st.selectbox("Tuning run", [p.name for p in runs],
+                           index=[p.name for p in runs].index(chosen) if chosen in [p.name for p in runs] else 0,
+                           key=f"tune_pick_{model}_{exp_name}")
+        out = root / run
+
+        @st.fragment(run_every=3)
+        def tuning_progress():
+            info = loaders.read_json(out / "status.json", {})
+            pid = loaders.read_json(out / "job.json", {}).get("pid")
+            state = info.get("state", "starting")
+            if state in ("done", "failed"):
+                if st.session_state.get(f"tune_seen_{run}") != state:
+                    st.session_state[f"tune_seen_{run}"] = state
+                    st.rerun(scope="app")
+                return
+            if pid and not jobs.is_alive(pid):
+                st.warning("This tuning run stopped before it finished; the trials so far are shown below.")
+                return
+            total = int(info.get("trials", n_trials))
+            done = int(info.get("done", 0))
+            cols = st.columns([5, 1])
+            cols[0].progress(done / max(total, 1), text=f"{state}: trial {min(done + 1, total)} of {total}")
+            if cols[1].button("⏹ Stop", key=f"tune_stop_{run}", width="stretch"):
+                jobs.stop(pid)
+                st.rerun(scope="app")
+
+        tuning_progress()
+        rows = []
+        if (out / "trials.jsonl").exists():
+            rows = [json.loads(line) for line in (out / "trials.jsonl").read_text().splitlines() if line.strip()]
+        if rows:
+            table = pd.DataFrame([{"trial": "1 (current)" if r["trial"] == 0 else str(r["trial"] + 1),
+                                   "valid rank IC": r.get("valid_rank_ic"), "t-stat": r.get("valid_t"),
+                                   "seconds": r.get("seconds"), **r["settings"], "error": r.get("error", "")}
+                                  for r in rows])
+            table = table.sort_values("valid rank IC", ascending=False, na_position="last")
+            if not table["error"].astype(bool).any():
+                table = table.drop(columns="error")
+            best = loaders.read_json(out / "best.json", {})
+            if best:
+                gain_vs_avg = best["valid_rank_ic"] - best["average_rank_ic"]
+                m = st.columns(4)
+                m[0].metric("Current settings", f"{best['current_rank_ic']:+.4f}" if best.get("current_rank_ic")
+                            is not None else "–", help="validation rank IC")
+                m[1].metric("Best trial", f"{best['valid_rank_ic']:+.4f}",
+                            delta=f"{best['valid_rank_ic'] - (best.get('current_rank_ic') or 0):+.4f}",
+                            help="validation rank IC of the best settings")
+                m[2].metric("Best minus average", f"{gain_vs_avg:+.4f}")
+                m[3].metric("Expected from luck", f"{best['luck_gain']:+.4f}",
+                            help="How far the best of this many trials beats their average by chance alone "
+                                 "(expected maximum, as for the deflated Sharpe ratio).")
+                if best["trial"] == 0:
+                    st.info("The current settings were the best: nothing to change.")
+                elif gain_vs_avg > best["luck_gain"]:
+                    st.success("The best settings beat the others by more than luck would explain. Use them, "
+                               "then train again and check the **test** period.")
+                else:
+                    st.warning("The best settings beat the others by no more than luck would. The model is "
+                               "not sensitive to these settings on this data; keeping the current ones is fine.")
+                if best["trial"] != 0 and st.button(f"Use the best settings for {model}", key=f"tune_use_{run}"):
+                    from stockml.models.params import flatten
+                    work[model] = changed(spec, flatten(best["params"]))
+                    load_into_widgets(model, work[model])
+                    st.toast("Loaded into the form above. Save to keep them.", icon="🎯")
+                    st.rerun()
+            st.dataframe(table, hide_index=True, width="stretch", column_config={
+                "valid rank IC": st.column_config.NumberColumn(format="%+.4f"),
+                "t-stat": st.column_config.NumberColumn(format="%.1f"),
+                "seconds": st.column_config.NumberColumn(format="%.0f")})
+        with st.expander("Log"):
+            log = out / "run.log"
+            st.code(log.read_text()[-5000:] if log.exists() else "", language=None)

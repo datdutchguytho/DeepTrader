@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.7 (2026-12-03)
+
+* **Tuning** (Models page → *Find good settings automatically*; `python -m stockml.tuning`):
+  random search over sensible ranges of a model's important settings, each trial trained on
+  an experiment's training period and judged by its validation rank IC (test never looked
+  at); trial 1 = the current settings. Runs in the background with progress and Stop; the
+  trials table, best vs current, and the gain luck alone would explain with that many
+  trials; *Use the best settings* loads them into the form. Documented in
+  docs/walk_forward.md.
+
 ## 0.5.6 (2026-12-03)
 
 * **Skill-weighted blend** (`blend_weights: ic`; Trade Advisor *Weigh the models*, Strategy

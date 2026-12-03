@@ -60,3 +60,25 @@ the ordinary split (the last fold's model).
 During walk-forward training the model's row shows *fold k/K* next to the epoch, and the
 progress covers all folds. *Finish now* ends the current fold's training (keeping its best
 epoch) and the next fold starts normally; *Skip* abandons the model.
+
+## Tuning: finding good settings without fooling yourself
+
+Models page → *🎯 Find good settings automatically* (or
+`python -m stockml.tuning --exp-dir runs/<experiment> --model gru --trials 20`) runs a
+**random search** (Bergstra & Bengio, 2012) over sensible ranges of the settings that
+matter (size, dropout, learning rate, weight decay, batch size, loss; for LightGBM leaves,
+leaf size, sampling, L2 and learning rate). Every trial trains on the experiment's
+training period and is judged by its **validation** rank IC; the test period is never
+looked at. Trial 1 is always the current settings.
+
+Trying $N$ settings on the same validation days flatters the best one. The page therefore
+shows how far the best beats the average of the trials, next to how far it would by luck
+alone: the expected maximum of $N$ draws with the trials' spread,
+$\sigma_{\text{IC}}\big((1-\gamma)\Phi^{-1}(1-\tfrac1N)+\gamma\Phi^{-1}(1-\tfrac1{Ne})\big)$
+(as for the deflated Sharpe ratio). Only a gain well above that is worth keeping. *Use the
+best settings* loads them into the Models page form; train again and judge them on the
+**test** period (or with walk-forward folds).
+
+## References
+
+* Bergstra, J. & Bengio, Y. (2012). Random search for hyper-parameter optimization. *Journal of Machine Learning Research* 13.

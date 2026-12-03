@@ -553,3 +553,27 @@ def test_ic_weighted_blend(experiment, tmp_path):
     assert any("weighted by validation skill" in n for n in context.market(context.signal.index[-1]).notes)
     # no skill anywhere: equal weights
     assert ic_weights(exp, ["noise"], horizon=1)["weights"] == {"noise": 1.0}
+
+
+def test_tuning_search_on_validation(experiment, data, tmp_path):
+    from stockml import tuning
+
+    space = tuning.search_space("lightgbm")
+    assert "num_leaves" in space and "lr" not in space
+    assert "hidden_size" in tuning.search_space("gru") and "lr" in tuning.search_space("gru")
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        values = tuning.sample(tuning.search_space("gru"), rng)
+        assert 1e-4 <= values["lr"] <= 3e-3 and values["hidden_size"] in (16, 32, 64, 128)
+    # training settings of a neural net go under "train"
+    assert tuning._split("gru", {"hidden_size": 32, "lr": 1e-3}) == {"hidden_size": 32, "train": {"lr": 1e-3}}
+
+    out = tuning.tune(experiment, "lightgbm", trials=3, seed=1, out=tmp_path / "tune", data=data)
+    rows = [json.loads(line) for line in (out / "trials.jsonl").read_text().splitlines()]
+    best = json.loads((out / "best.json").read_text())
+    assert len(rows) == 3 and rows[0]["settings"] == {}            # trial 0 = the current settings
+    assert best["valid_rank_ic"] == max(r["valid_rank_ic"] for r in rows)
+    assert best["current_rank_ic"] == rows[0]["valid_rank_ic"]
+    assert not (out / "_work").exists()
+    # the luck threshold grows with the spread of the trials
+    assert tuning.luck_gain([0.01, 0.02, 0.03]) < tuning.luck_gain([0.0, 0.02, 0.04])
