@@ -124,8 +124,15 @@ The CVaR limit is for the whole holding period, so raise it for longer periods
   the trading venue's spread (they charge no commission, but buy and sell prices differ), ECB
   rate on cash. Note that the backtest is in the stocks' currency (dollars); Trade Republic
   trades US stocks in euros, so your real result also includes the EUR/USD rate.
-* **Each model alone** (`each_model`): the same backtest is repeated for every model on its own,
-  so you can see what each adds to the blend; the Results tab can then run a blend of any subset.
+* **Each model alone** (`each_model`, on by default in the dashboard): the same backtest is
+  repeated for every model on its own, so you can see what each adds to the blend. Each one is
+  saved like the blend (value, costs, positions, cash, predicted risk, holdings). On the
+  Results tab, the **Show** toggles switch the blend, each model alone, the simple comparisons
+  and the benchmarks on and off in every table and chart. A blend of any subset can be started
+  from the New backtest tab (*Blend a different set of models*).
+* **Where things happen**: backtests run in the background. Their progress bars, logs and a
+  Stop button are on the **New backtest** tab (for every backtest of the experiment that is
+  still running); the **Results** tab lists only finished backtests.
 * Compared with `top` (equal-weighted top 10% of the blend) and `equal_weight` (all stocks),
   rebalanced on the same days with the same costs, and with the benchmarks you choose.
 * Reported: annual return before and after costs, volatility, Sharpe, maximum drawdown,

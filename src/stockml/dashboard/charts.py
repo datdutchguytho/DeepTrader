@@ -460,18 +460,53 @@ def portfolio_drawdowns(daily: pd.DataFrame, strategies: list[str]) -> go.Figure
                   yaxis_tickformat=".0%", unified=True)
 
 
-def predicted_vs_realised_risk(daily: pd.DataFrame, window: int = 60) -> go.Figure:
+def predicted_vs_realised_risk(daily: pd.DataFrame, strategies: list[str] | None = None,
+                               window: int = 60) -> go.Figure:
+    """Realised volatility (solid) and the risk model's forecast (dotted), one colour per portfolio.
+
+    ``daily`` needs ``<name>_net`` and ``<name>_ex_ante_vol`` (older backtests: ``ex_ante_vol``
+    for ``optimised``).
+    """
     d = daily.set_index("date")
-    realised = d["optimised_net"].rolling(window, min_periods=20).std() * np.sqrt(252)
-    predicted = (d["ex_ante_vol"] * np.sqrt(252)).rolling(window, min_periods=1).mean()
-    fig = go.Figure([
-        go.Scatter(x=realised.index, y=realised.values, name=f"realised ({window}-day)", mode="lines",
-                   line=dict(color="#191919", width=2)),
-        go.Scatter(x=predicted.index, y=predicted.values, name="predicted by the risk model", mode="lines",
-                   line=dict(color=SERIES[0], width=2, dash="dot")),
-    ])
-    return layout(fig, "Does the risk model get the portfolio's volatility right? (annualised)",
+    strategies = strategies or ["optimised"]
+    fig = go.Figure()
+    for name in strategies:
+        column = f"{name}_ex_ante_vol" if f"{name}_ex_ante_vol" in d else "ex_ante_vol"
+        if f"{name}_net" not in d or column not in d:
+            continue
+        color = model_color(name)
+        realised = d[f"{name}_net"].rolling(window, min_periods=20).std() * np.sqrt(252)
+        predicted = (d[column] * np.sqrt(252)).rolling(window, min_periods=1).mean()
+        one = len(strategies) == 1
+        fig.add_trace(go.Scatter(x=realised.index, y=realised.values, mode="lines", legendgroup=name,
+                                 name=f"realised ({window}-day)" if one else f"{name} realised",
+                                 line=dict(color="#191919" if one else color, width=2)))
+        fig.add_trace(go.Scatter(x=predicted.index, y=predicted.values, mode="lines", legendgroup=name,
+                                 name="predicted by the risk model" if one else f"{name} predicted",
+                                 line=dict(color=SERIES[0] if one else color, width=2, dash="dot")))
+    return layout(fig, "Does the risk model get the volatility right? (annualised; dotted = predicted)",
                   yaxis_title="volatility", yaxis_tickformat=".0%", unified=True)
+
+
+def portfolio_series(daily: pd.DataFrame, strategies: list[str], what: str, title: str, y_title: str,
+                     fmt: str | None = None, bars: bool = False) -> go.Figure:
+    """One line (or group of bars) per portfolio of column ``<name>_<what>``."""
+    d = daily.set_index("date")
+    fig = go.Figure()
+    for name in strategies:
+        if f"{name}_{what}" not in d:
+            continue
+        s = d[f"{name}_{what}"]
+        if bars:
+            s = s[s != 0]
+            fig.add_trace(go.Bar(x=s.index, y=s.values, name=name, marker_color=model_color(name),
+                                 marker_line_width=0))
+        else:
+            fig.add_trace(go.Scatter(x=s.index, y=s.values, name=name, mode="lines", line=_line_style(name)))
+    fig = layout(fig, title, yaxis_title=y_title, unified=True, yaxis_tickformat=fmt)
+    if bars:
+        fig.update_layout(barmode="group", bargap=0.15)
+    return fig
 
 
 def holdings_bar(weights: pd.Series, title: str) -> go.Figure:

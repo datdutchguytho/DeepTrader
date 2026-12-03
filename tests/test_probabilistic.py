@@ -221,6 +221,14 @@ def test_cash_interest_and_each_model(experiment):
     assert paid["optimised"]["interest_earned"] > 0
     assert paid["models_alone"] == ["reversal", "ewma_vol"]
     assert {"reversal", "ewma_vol", "optimised"} <= set(paid["strategies"])
+    # every model alone is saved like the blend: money, positions, cash, risk and holdings
+    import pandas as pd
+    daily, weights = pd.read_parquet(out / "daily.parquet"), pd.read_parquet(out / "weights.parquet")
+    for model in ("reversal", "ewma_vol"):
+        assert {f"{model}_{c}" for c in ("value", "positions", "cash_share", "ex_ante_vol", "fees")} <= set(daily)
+        assert paid["extras"][model]["end_value"] == pytest.approx(daily[f"{model}_value"].iloc[-1])
+    assert set(weights["portfolio"]) <= {"optimised", "reversal", "ewma_vol"} and len(weights)
+    assert paid["extras"]["optimised"]["end_value"] == pytest.approx(paid["optimised"]["end_value"])
 
 
 def test_portfolio_config_to_cli_round_trip():

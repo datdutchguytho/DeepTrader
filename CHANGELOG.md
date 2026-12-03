@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1 (2026-12-03)
+
+* **Strategy Backtest: every model in every chart.** With *Also test each model alone* (now on
+  by default) each model's portfolio is saved like the blend: value, costs, positions, cash,
+  predicted risk and holdings. The Results tab has one row of **Show** toggles (blend, each
+  model alone, top, equal weight, benchmarks) that applies to all tables and charts: value
+  before/after costs, drawdowns, predicted vs realised risk, turnover, positions, cash, top-10
+  concentration, the money figures and the holdings. Backtests made before this version show
+  only the blend in the position/cash/risk charts.
+* **Running and results separated**: progress bars, logs, Stop and Remove (for unfinished
+  runs) are on the New backtest tab, for every backtest still running in the experiment; the
+  Results tab lists only finished backtests. *Blend a different set* moved to the New
+  backtest tab.
+
 ## 0.4.0 (2026-12-03)
 
 * **Models page**: every hyper-parameter of all 18 models with an explanation, default and

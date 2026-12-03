@@ -1,5 +1,8 @@
 """Strategy Backtest: replay the Trade Advisor's decisions over a past period, in money."""
 
+import json
+import shutil
+import time
 from dataclasses import fields
 
 import pandas as pd
@@ -34,42 +37,84 @@ rankers = [m for m in done if m not in ("ewma_vol", "garch")]
 
 
 def launch(cfg: PortfolioConfig) -> None:
-    """Start the backtest in the background; its progress shows under the button and on the Results tab."""
+    """Start the backtest in the background. Its progress shows on the New backtest tab; the
+    Results tab lists it once it has finished."""
     out = exp_dir / "portfolios" / cfg.name
     out.mkdir(parents=True, exist_ok=True)
     for old in ("summary.json", "error.txt"):
         (out / old).unlink(missing_ok=True)
     write_progress(out, "starting", 0, 1)
-    jobs.launch(["-m", "stockml.portfolio", "--exp-dir", str(exp_dir), *cfg.to_cli()], out / "run.log")
-    st.session_state["selected_portfolio"] = cfg.name
-    st.session_state["running_portfolio"] = cfg.name
+    pid = jobs.launch(["-m", "stockml.portfolio", "--exp-dir", str(exp_dir), *cfg.to_cli()], out / "run.log")
+    (out / "job.json").write_text(json.dumps({"pid": pid}))
+    st.session_state.setdefault("watched_portfolios", []).append(cfg.name)
+
+
+def state_of(name: str) -> str:
+    """done | failed | running | stopped (the process ended without finishing)."""
+    out = exp_dir / "portfolios" / name
+    if (out / "summary.json").exists():
+        return "done"
+    progress = loaders.read_json(out / "progress.json", {})
+    if progress.get("state") == "failed" or (out / "error.txt").exists():
+        return "failed"
+    pid = loaders.read_json(out / "job.json", {}).get("pid")
+    if pid and not jobs.is_alive(pid) and time.time() - progress.get("updated", 0) > 10:
+        return "stopped"
+    return "running"
 
 
 @st.fragment(run_every=2)
-def progress_of(name: str, where: str) -> None:
-    """Progress bar + last log lines, refreshed every 2 seconds; reloads the page when done."""
-    out = exp_dir / "portfolios" / name
-    progress = loaders.read_json(out / "progress.json", {})
-    state = progress.get("state", "starting")
-    if state == "done":
-        if st.session_state.get("running_portfolio") == name:
-            st.session_state.pop("running_portfolio")
-            st.rerun(scope="app")            # show the results
-        if where == "form":
-            st.success(f"**{name}** is done: see the **Results** tab.")
+def progress_panel() -> None:
+    """Every backtest of this experiment that is running or did not finish, refreshed every 2 seconds.
+    When one that was started in this session finishes, the page reloads so the Results tab has it."""
+    names = loaders.list_portfolios(exp_dir)
+    states = {n: state_of(n) for n in names}
+    watched = st.session_state.get("watched_portfolios", [])
+    finished = [n for n in watched if states.get(n) in ("done", "failed", "stopped")]
+    if finished:
+        st.session_state["watched_portfolios"] = [n for n in watched if n not in finished]
+        st.session_state["finished_portfolios"] = st.session_state.get("finished_portfolios", []) + finished
+        if any(states[n] == "done" for n in finished):
+            st.session_state["selected_portfolio"] = next(n for n in finished if states[n] == "done")
+        st.rerun(scope="app")
+    for n in st.session_state.get("finished_portfolios", []):
+        if states.get(n) == "done":
+            st.success(f"**{n}** is done: see the **📈 Results** tab.", icon="✅")
+    active = [n for n in names if states[n] != "done"]
+    if not active:
+        if not st.session_state.get("finished_portfolios"):
+            st.caption("Nothing running. Started backtests show their progress here; the Results tab shows "
+                       "them when they are done.")
         return
-    if state == "failed":
-        st.error((out / "error.txt").read_text() if (out / "error.txt").exists() else "Failed; see the log.")
-        st.session_state.pop("running_portfolio", None)
-    else:
-        done_, total = progress.get("done", 0), max(progress.get("total", 1), 1)
-        label = progress.get("label", "")
-        text = ("Preparing: loading forecasts and risk models ..." if state in ("starting", "preparing") else
-                f"**{name}**: decision {done_}/{total}" + (f" ({label})" if label else "")
-                + (f", {format_duration(progress['elapsed'])}" if progress.get("elapsed") else ""))
-        st.progress(min(done_ / total, 1.0), text=text)
-    with st.expander("Log", expanded=state == "failed"):
-        st.code(jobs.tail(out / "run.log", 12) or "starting ...", language=None)
+    for n in active:
+        out = exp_dir / "portfolios" / n
+        progress = loaders.read_json(out / "progress.json", {})
+        state = states[n]
+        box = st.container(border=True)
+        head = box.columns([5, 1])
+        if state == "running":
+            done_, total = progress.get("done", 0), max(progress.get("total", 1), 1)
+            label = progress.get("label", "")
+            text = (f"**{n}**: preparing (loading forecasts and risk models) ..."
+                    if progress.get("state") in ("starting", "preparing") else
+                    f"**{n}**: decision {done_}/{total}" + (f" ({label})" if label else "")
+                    + (f", {format_duration(progress['elapsed'])}" if progress.get("elapsed") else ""))
+            head[0].progress(min(done_ / total, 1.0), text=text)
+            if head[1].button("⏹ Stop", key=f"stop_{n}", width="stretch"):
+                jobs.stop_process(loaders.read_json(out / "job.json", {}).get("pid"))
+                write_progress(out, "failed", 0, 1)
+                (out / "error.txt").write_text("Stopped by you.")
+                st.rerun()
+        else:
+            message = ((out / "error.txt").read_text() if (out / "error.txt").exists() else
+                       "The process ended without finishing (the dashboard or computer was restarted?).")
+            head[0].error(f"**{n}** {'failed' if state == 'failed' else 'stopped'}: {message}")
+            if head[1].button("🗑 Remove", key=f"remove_{n}", width="stretch",
+                              help="Delete this unfinished backtest's folder."):
+                shutil.rmtree(out, ignore_errors=True)
+                st.rerun()
+        with box.expander("Log", expanded=state == "failed"):
+            st.code(jobs.tail(out / "run.log", 12) or "starting ...", language=None)
 
 
 tab_new, tab_results = st.tabs(["⚙️ New backtest", "📈 Results"])
@@ -117,7 +162,7 @@ with tab_new:
                                     help=help_of("auto_select") + ". The chosen models and the reasons are shown "
                                          "on the Results tab. Only the validation period is used, so the test "
                                          "period stays an honest check.")
-        each_model = c[1].checkbox("Also test each model alone (one extra backtest per model)", False,
+        each_model = c[1].checkbox("Also test each model alone (one extra backtest per model)", True,
                                    help=help_of("each_model"))
         c = st.columns(4)
         benchmark_choice = c[0].multiselect("Compare with (benchmarks)", available,
@@ -194,30 +239,76 @@ with tab_new:
                 vol_model=vol_model if method == "probabilistic" else "",
                 mean_model=mean_model if method == "probabilistic" and mean_model != "blended scores" else "",
                 risk_model=risk_model, confidence=confidence, min_trade=min_trade))
-    if st.session_state.get("running_portfolio"):
-        progress_of(st.session_state["running_portfolio"], "form")
     st.caption("Monthly rebalancing over a year = 12 decisions (seconds). Daily = 252 decisions: a few minutes, "
                "longer with the probabilistic method; each model tested alone adds the same again. From a "
                "terminal: `python -m stockml.portfolio --help`.")
 
+    st.markdown("#### Progress")
+    progress_panel()
+
+    # a new blend from the models of an earlier backtest that tested each model alone
+    finished = [n for n in loaders.list_portfolios(exp_dir) if state_of(n) == "done"]
+    with_singles = [n for n in finished
+                    if loaders.read_json(exp_dir / "portfolios" / n / "summary.json", {}).get("models_alone")]
+    if with_singles:
+        with st.expander("Blend a different set of models, with the settings of an earlier backtest"):
+            source = st.selectbox("Settings from", with_singles,
+                                  help="Period, costs, rebalancing and limits are copied from this backtest.")
+            singles_of = loaders.read_json(exp_dir / "portfolios" / source / "summary.json")["models_alone"]
+            with st.form("reblend"):
+                c = st.columns([3, 2, 1])
+                subset = c[0].multiselect("Models", singles_of, default=singles_of)
+                new_name = c[1].text_input("Name", "", placeholder="empty = models")
+                c[2].markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+                go_ = c[2].form_submit_button("▶ Run", type="primary", width="stretch")
+            if go_ and subset:
+                config = loaders.read_json(exp_dir / "portfolios" / source / "config.json")
+                cfg = PortfolioConfig(**{k: v for k, v in config.items() if k in PortfolioConfig.__dataclass_fields__})
+                cfg.models = [m for m in subset if m in singles_of]
+                cfg.auto_select, cfg.each_model = False, len(cfg.models) > 1
+                cfg.name = new_name.strip() or f"{'_'.join(cfg.models)}_{cfg.method[:5]}_{cfg.rebalance_every}d"
+                launch(cfg)
+                st.rerun()
+
 
 # ------------------------------------------------------------------------ results --
+MONEY_COLUMNS = ("value", "fees", "interest", "positions", "cash_share", "ex_ante_vol", "top10_share")
+
+
+def as_portfolios(daily: pd.DataFrame) -> pd.DataFrame:
+    """The blend's columns under the name ``blend`` (``optimised_net`` -> ``blend_net``,
+    ``positions`` -> ``blend_positions``), like every model tested alone."""
+    out = daily.rename(columns=lambda c: "blend" + c[len("optimised"):] if c.startswith("optimised_") else c)
+    for c in MONEY_COLUMNS:
+        if c in out and f"blend_{c}" not in out:
+            out[f"blend_{c}"] = out[c]
+    return out
+
+
 with tab_results:
-    portfolios = loaders.list_portfolios(exp_dir)
+    names = loaders.list_portfolios(exp_dir)
+    states = {n: state_of(n) for n in names}
+    portfolios = [n for n in names if states[n] == "done"]
+    running = [n for n in names if states[n] == "running"]
+    if running:
+        st.info(f"Still running: {', '.join(running)}. Its progress is on the **⚙️ New backtest** tab; it "
+                "appears here when it is done.", icon="⏳")
     if not portfolios:
-        st.info("No backtests yet: start one on the first tab.")
+        st.info("No finished backtests yet: start one on the first tab.")
         st.stop()
     current = st.session_state.get("selected_portfolio")
     name = st.selectbox("Backtest", portfolios, index=portfolios.index(current) if current in portfolios else 0)
+    st.session_state["selected_portfolio"] = name
     out = exp_dir / "portfolios" / name
-    progress_of(name, "results")
     summary = loaders.read_json(out / "summary.json")
-    if not summary:
-        st.stop()
     config = loaders.read_json(out / "config.json", {})
-    daily = frame(out / "daily.parquet")
+    daily = as_portfolios(frame(out / "daily.parquet"))
     singles = summary.get("models_alone", [])
-    strategies = [k for k in summary["strategies"] if k not in singles]
+    benchmarks = summary.get("benchmarks", [])
+    simple = [k for k in summary["strategies"] if k not in singles and k not in benchmarks and k != "optimised"]
+    strategies = {("blend" if k == "optimised" else k): v for k, v in summary["strategies"].items()}
+    extras = {("blend" if k == "optimised" else k): v for k, v in summary.get("extras", {}).items()} or \
+        {"blend": summary["optimised"]}
 
     if "method" not in config:
         st.warning("This backtest was made with an older version (percentages, no fixed fees, not the "
@@ -241,7 +332,7 @@ with tab_results:
                     "selected": st.column_config.CheckboxColumn("In blend"),
                     "decision": st.column_config.TextColumn("Decision", width="large"),
                 })
-    st.caption(f"Models: {', '.join(blend_models)} · {config.get('method', config.get('style', ''))} · "
+    st.caption(f"Blend of {', '.join(blend_models)} · {config.get('method', config.get('style', ''))} · "
                f"period {config['split']} · rebalance every {config['rebalance_every']} day(s) · costs "
                f"{config['cost_bps']} bps + {config.get('fee_per_trade', 0):g} per trade · interest on cash: "
                f"{config.get('cash_interest', 'none')} · IC summed over the "
@@ -250,9 +341,35 @@ with tab_results:
         st.warning("The blend showed no skill on the validation period, so expected returns are zero and the "
                    "optimiser only minimises risk.")
 
-    table = pd.DataFrame(summary["strategies"]).T.loc[strategies].reset_index(names="Portfolio")
-    table["Portfolio"] = table["Portfolio"].replace({"optimised": "optimised (blend)"} if singles else {})
-    st.dataframe(table, hide_index=True, width="stretch", column_config={
+    # ------------------------------------------------ which portfolios to show --
+    everything = ["blend", *singles, *simple, *benchmarks]
+    describe = {"blend": f"blend ({len(blend_models)} model{'s' if len(blend_models) > 1 else ''})",
+                "top": "top (equal weights, blended signal)", "equal_weight": "equal weight (all stocks)"}
+    shown = st.pills("Show", everything, selection_mode="multi", default=everything, key=f"show_{name}",
+                     format_func=lambda n: describe.get(n, f"{n} alone" if n in singles else n),
+                     help="Click to switch a portfolio on or off in every table and chart below. The models "
+                          "*alone* went through the same Trade Advisor, costs and rebalancing as the blend.")
+    shown = [n for n in everything if n in (shown or [])]
+    if not singles:
+        st.caption("This backtest did not test each model alone. Tick *Also test each model alone* on the New "
+                   "backtest tab to see every model's curves next to the blend.")
+    if not shown:
+        st.info("Switch on at least one portfolio above.")
+        st.stop()
+    traded = [n for n in shown if f"{n}_positions" in daily]       # blend and models alone
+
+    # ---------------------------------------------------------------- tables --
+    ic_single = summary.get("ic_single", {})
+    rows = []
+    for n in shown:
+        stats = strategies[n]
+        ic = ic_single.get(n, {}) if n in singles else (
+            {"next_day": summary["ic_validation"], "holding_period": summary["ic_used"]} if n == "blend" else {})
+        rows.append({"Portfolio": describe.get(n, f"{n} alone" if n in singles else n),
+                     "End value": float(config.get("budget", 1.0)) * float((1 + daily[f"{n}_net"]).prod()),
+                     **stats, "ic_next": ic.get("next_day"), "ic_hold": ic.get("holding_period")})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+        "End value": st.column_config.NumberColumn(format="%.0f", help="start money × growth after costs"),
         "annual_return": st.column_config.NumberColumn("Return / year (net)", format="percent"),
         "gross_annual_return": st.column_config.NumberColumn("Return / year (before costs)", format="percent"),
         "annual_volatility": st.column_config.NumberColumn("Volatility", format="percent"),
@@ -265,117 +382,113 @@ with tab_results:
         "cost_per_year": st.column_config.NumberColumn("Costs / year", format="percent",
                                                        help="percentage costs + fixed fees, as a share of the value"),
         "trades_per_year": st.column_config.NumberColumn("Trades / year", format="%.0f"),
+        "ic_next": st.column_config.NumberColumn("IC next day (valid)", format="%+.4f"),
+        "ic_hold": st.column_config.NumberColumn("IC over holding period (valid)", format="%.4f",
+                                                 help="what the Trade Advisor uses for expected returns"),
     })
-    if not summary.get("relative"):
+    if singles:
+        st.caption("A blend that beats each of its parts means the models help each other; a model that does "
+                   "better alone may be diluting the blend, or may just have been lucky in this period.")
+
+    if summary.get("relative"):
+        rel = pd.DataFrame(summary["relative"])
+        rel["portfolio"] = rel["portfolio"].replace({"optimised": "blend"})
+        rel = rel[rel["portfolio"].isin(shown) & rel["benchmark"].isin(shown)]
+        if not rel.empty:
+            st.markdown(f"**Against the benchmarks** ({summary['period']['start']} → {summary['period']['end']}, "
+                        f"{summary['period']['days']} trading days, after costs)")
+            st.dataframe(rel, hide_index=True, width="stretch", column_config={
+                "excess_return": st.column_config.NumberColumn("Excess return / year", format="percent"),
+                "beta": st.column_config.NumberColumn("Beta", format="%.2f",
+                                                      help="1 = moves like the benchmark; 0 = unrelated"),
+                "alpha": st.column_config.NumberColumn("Alpha / year", format="percent",
+                                                       help="return not explained by beta x benchmark"),
+                "correlation": st.column_config.NumberColumn("Correlation", format="%.2f"),
+                "tracking_error": st.column_config.NumberColumn("Tracking error", format="percent"),
+                "information_ratio": st.column_config.NumberColumn("Information ratio", format="%.2f",
+                                                                   help="excess return / tracking error"),
+                "up_capture": st.column_config.NumberColumn("Up capture", format="percent"),
+                "down_capture": st.column_config.NumberColumn("Down capture", format="percent"),
+                "days_beating": st.column_config.NumberColumn("Days ahead", format="percent"),
+            })
+            st.caption("One year is a short test: a difference of a few percent a year between two portfolios "
+                       "with ~15% volatility is well within luck.")
+    else:
         st.info("No benchmark in this backtest. To compare with the S&P 500 or a world ETF: save SPY / URTH on the "
                 "Data page → 📏 Benchmarks, then choose them under *Compare with* on the New backtest tab and "
                 "run it again.")
-    if summary.get("relative"):
-        st.markdown(f"**Against the benchmarks** ({summary['period']['start']} → {summary['period']['end']}, "
-                    f"{summary['period']['days']} trading days, after costs)")
-        rel = pd.DataFrame(summary["relative"])
-        rel = rel[~rel["portfolio"].isin(singles)]
-        st.dataframe(rel, hide_index=True, width="stretch", column_config={
-            "excess_return": st.column_config.NumberColumn("Excess return / year", format="percent"),
-            "beta": st.column_config.NumberColumn("Beta", format="%.2f",
-                                                  help="1 = moves like the benchmark; 0 = unrelated"),
-            "alpha": st.column_config.NumberColumn("Alpha / year", format="percent",
-                                                   help="return not explained by beta x benchmark"),
-            "correlation": st.column_config.NumberColumn("Correlation", format="%.2f"),
-            "tracking_error": st.column_config.NumberColumn("Tracking error", format="percent"),
-            "information_ratio": st.column_config.NumberColumn("Information ratio", format="%.2f",
-                                                               help="excess return / tracking error"),
-            "up_capture": st.column_config.NumberColumn("Up capture", format="percent"),
-            "down_capture": st.column_config.NumberColumn("Down capture", format="percent"),
-            "days_beating": st.column_config.NumberColumn("Days ahead", format="percent"),
-        })
-        if config.get("style") == "long_short":
-            st.caption("A long-short portfolio is market-neutral by design (beta ≈ 0), so it is not meant to "
-                       "track an index; compare its Sharpe ratio and alpha rather than its return.")
-        st.caption("One year is a short test: a difference of a few percent a year between two portfolios with "
-                   "~15% volatility is well within luck.")
-    extra = summary["optimised"]
-    if "end_value" in extra:
-        c = st.columns(5)
-        c[4].metric("Interest on cash", f"{extra.get('interest_earned', 0):,.0f}",
+
+    # ------------------------------------------------------ money of one portfolio --
+    with_money = [n for n in traded if n in extras]
+    if with_money:
+        st.markdown("#### In money")
+        who = st.segmented_control("Portfolio", with_money, default=with_money[0], key=f"money_{name}",
+                                   format_func=lambda n: describe.get(n, f"{n} alone" if n in singles else n)) \
+            or with_money[0]
+        e = extras[who]
+        c = st.columns(4)
+        c[0].metric("Start → end", f"{e['end_value']:,.0f}",
+                    f"{e['end_value'] / e['start_value'] - 1:+.1%} from {e['start_value']:,.0f}")
+        c[1].metric("Costs paid (percentage + fees)", f"{e['fees_paid']:,.0f}")
+        c[2].metric("Interest on cash", f"{e.get('interest_earned', 0):,.0f}",
                     help="Accrued daily, paid monthly. With the ECB rate: 0 before mid-2022 (Trade Republic did "
                          "not pass on negative rates).")
-        c[0].metric("Optimised: start → end", f"{extra['end_value']:,.0f}",
-                    f"{extra['end_value'] / extra['start_value'] - 1:+.1%} from {extra['start_value']:,.0f}")
-        c[1].metric("Costs paid (percentage + fees)", f"{extra['fees_paid']:,.0f}")
-        c[2].metric("Average cash", f"{extra['average_cash']:.0%}")
-        c[3].metric("Trades / year", f"{summary['strategies']['optimised'].get('trades_per_year', 0):.0f}")
-    c = st.columns(3)
-    c[0].metric("Average positions", f"{extra['average_positions']:.0f}")
-    c[1].metric("Predicted volatility", f"{extra['predicted_volatility']:.1%}")
-    c[2].metric("Realised volatility", f"{extra['realised_volatility']:.1%}")
+        c[3].metric("Trades / year", f"{strategies[who].get('trades_per_year', 0):.0f}")
+        c = st.columns(4)
+        c[0].metric("Average cash", f"{e['average_cash']:.0%}")
+        c[1].metric("Average positions", f"{e['average_positions']:.0f}")
+        c[2].metric("Predicted volatility", f"{e['predicted_volatility']:.1%}")
+        c[3].metric("Realised volatility", f"{e['realised_volatility']:.1%}")
 
-    if singles:
-        st.markdown("### What each model adds")
-        st.caption("Every model run alone through the same Trade Advisor, costs and rebalancing as the blend. A "
-                   "blend that beats each of its parts means the models help each other; a model that does "
-                   "better alone may be diluting the blend, or may just have been lucky this year.")
-        rows = []
-        for model in ["optimised", *singles]:
-            stats = summary["strategies"][model]
-            ic = summary.get("ic_single", {}).get(model, {})
-            rows.append({"Model": "blend" if model == "optimised" else model,
-                         "End value": float(daily[f"{model}_value"].iloc[-1]) if f"{model}_value" in daily else
-                         float(daily["value"].iloc[-1]),
-                         "Return / year": stats["annual_return"], "Sharpe": stats["sharpe"],
-                         "Max drawdown": stats["max_drawdown"], "Costs / year": stats["cost_per_year"],
-                         "IC next day (valid)": ic.get("next_day", summary["ic_validation"]),
-                         "IC over holding period (valid)": ic.get("holding_period", summary["ic_used"])})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
-            "End value": st.column_config.NumberColumn(format="%.0f"),
-            "Return / year": st.column_config.NumberColumn(format="percent"),
-            "Sharpe": st.column_config.NumberColumn(format="%.2f"),
-            "Max drawdown": st.column_config.NumberColumn(format="percent"),
-            "Costs / year": st.column_config.NumberColumn(format="percent"),
-            "IC next day (valid)": st.column_config.NumberColumn(format="%+.4f"),
-            "IC over holding period (valid)": st.column_config.NumberColumn(format="%.4f",
-                                                                            help="what the Trade Advisor uses"),
-        })
-        as_blend = daily.rename(columns=lambda c: "blend" + c[len("optimised"):] if c.startswith("optimised_") else c)
-        show(charts.wealth(as_blend, ["blend", *singles], "net"))
-        with st.form("reblend"):
-            st.markdown("**Blend a different set** with the same settings (period, costs, rebalancing, limits)")
-            c = st.columns([3, 2, 1])
-            subset = c[0].multiselect("Models", singles, default=singles, label_visibility="collapsed")
-            new_name = c[1].text_input("Name", "", placeholder="empty = models", label_visibility="collapsed")
-            if c[2].form_submit_button("▶ Run", type="primary") and subset:
-                cfg = PortfolioConfig(**{k: v for k, v in config.items() if k in PortfolioConfig.__dataclass_fields__})
-                cfg.models, cfg.each_model = subset, False
-                cfg.name = new_name.strip() or f"{'_'.join(subset)}_{cfg.method[:5]}_{cfg.rebalance_every}d"
-                launch(cfg)
-                st.rerun()
-
+    # ---------------------------------------------------------------- charts --
+    st.markdown("#### Charts")
     value_scale = scale_picker("backtest_value_scale", label="Value axis")
     left, right = st.columns(2)
     with left:
-        show(charts.y_scale(charts.wealth(daily, strategies, "net"), value_scale))
+        show(charts.y_scale(charts.wealth(daily, shown, "net"), value_scale))
     with right:
-        show(charts.y_scale(charts.wealth(daily, strategies, "gross"), value_scale))
+        show(charts.y_scale(charts.wealth(daily, shown, "gross"), value_scale))
     left, right = st.columns(2)
     with left:
-        show(charts.portfolio_drawdowns(daily, strategies))
+        show(charts.portfolio_drawdowns(daily, shown))
     with right:
-        show(charts.predicted_vs_realised_risk(daily))
-    left, right = st.columns(2)
-    with left:
-        turnover = daily.set_index("date")["optimised_turnover"]
-        show(charts.bar(turnover[turnover > 0], "Optimised: share of the portfolio traded at each rebalance",
-                        y_title="turnover"))
-    with right:
-        show(charts.lines({"positions": daily.set_index("date")["positions"]}, "Optimised: number of positions",
-                          "positions"))
+        if traded:
+            show(charts.predicted_vs_realised_risk(daily, traded))
+    if traded:
+        left, right = st.columns(2)
+        with left:
+            show(charts.portfolio_series(daily, traded, "turnover", "Share of the portfolio traded at each "
+                                         "rebalance", "turnover", fmt=".0%", bars=True))
+        with right:
+            show(charts.portfolio_series(daily, traded, "positions", "Number of positions", "positions"))
+        left, right = st.columns(2)
+        with left:
+            show(charts.portfolio_series(daily, traded, "cash_share", "Cash (share of the value)", "cash",
+                                         fmt=".0%"))
+        with right:
+            show(charts.portfolio_series(daily, traded, "top10_share", "Share in the 10 largest positions",
+                                         "share", fmt=".0%"))
+        if len(traded) < len([n for n in ["blend", *singles] if n in shown]):
+            st.caption("Positions, cash and risk of each model alone are saved since version 0.4.1: run this "
+                       "backtest again to see them.")
 
     weights = frame(out / "weights.parquet")
     if not weights.empty:
-        dates = sorted(weights["date"].unique())
-        day = st.select_slider("Holdings on", options=dates, value=dates[-1],
-                               format_func=lambda d: pd.Timestamp(d).strftime("%Y-%m-%d"))
-        held = weights[weights["date"] == day].set_index("ticker")["weight"]
-        biggest = held.abs().nlargest(30).index
-        show(charts.holdings_bar(held.loc[biggest], f"Largest positions on {pd.Timestamp(day).date()} "
-                                                    f"({len(held)} in total)"))
+        if "portfolio" not in weights:
+            weights["portfolio"] = "optimised"
+        weights["portfolio"] = weights["portfolio"].replace({"optimised": "blend"})
+        options = [n for n in shown if n in set(weights["portfolio"])]
+        if options:
+            st.markdown("#### Holdings")
+            c = st.columns([2, 3])
+            whose = c[0].selectbox("Portfolio", options, key=f"holdings_{name}",
+                                   format_func=lambda n: describe.get(n, f"{n} alone" if n in singles else n))
+            mine = weights[weights["portfolio"] == whose]
+            dates = sorted(mine["date"].unique())
+            with c[1]:
+                day = st.select_slider("Holdings on", options=dates, value=dates[-1],
+                                       format_func=lambda d: pd.Timestamp(d).strftime("%Y-%m-%d"))
+            held = mine[mine["date"] == day].set_index("ticker")["weight"]
+            biggest = held.abs().nlargest(30).index
+            show(charts.holdings_bar(held.loc[biggest], f"{whose}: largest positions on "
+                                                        f"{pd.Timestamp(day).date()} ({len(held)} in total)"))

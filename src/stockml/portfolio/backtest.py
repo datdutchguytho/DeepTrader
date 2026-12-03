@@ -199,6 +199,20 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
     return pd.DataFrame(rows), holdings
 
 
+PER_PORTFOLIO = ("net", "gross", "turnover", "cost", "trades", "value", "fees", "interest", "positions",
+                 "cash_share", "ex_ante_vol", "top10_share")
+
+
+def _extras(part: pd.DataFrame, cfg: PortfolioConfig) -> dict[str, float]:
+    """Money and risk figures of one replayed portfolio (the blend or a model alone)."""
+    return {"start_value": float(cfg.budget), "end_value": float(part["value"].iloc[-1]),
+            "fees_paid": float(part["fees"].sum()), "interest_earned": float(part["interest"].sum()),
+            "average_cash": float(part["cash_share"].mean()),
+            "average_positions": float(part["positions"].mean()),
+            "predicted_volatility": float(part["ex_ante_vol"].mean() * np.sqrt(TRADING_DAYS)),
+            "realised_volatility": float(part["net"].std() * np.sqrt(TRADING_DAYS))}
+
+
 def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     exp_dir = Path(exp_dir)
     out = exp_dir / "portfolios" / cfg.name
@@ -242,21 +256,24 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     names = ["optimised"]
 
     # 2. every model on its own, same settings: what does each add?
-    ic_single = {}
+    # Each one is saved like the blend: returns, costs, value, positions, cash, predicted risk
+    # (columns ``<model>_<what>``) and its holdings (``portfolio`` column of weights.parquet).
+    ic_single, extras = {}, {"optimised": _extras(blend, cfg)}
+    holdings = [{**h, "portfolio": "optimised"} for h in holdings]
     for model in singles:
         if list(s.models) == [model]:            # the blend is this model: same result
-            for c in ("net", "gross", "turnover", "cost", "trades", "value"):
-                daily[f"{model}_{c}"] = blend[c].to_numpy()
+            part, part_holdings = blend, holdings
             ic_single[model] = {"next_day": context.ic_next_day, "holding_period": context.cumulative_ic}
-            names.append(model)
             progress.done += n_decisions
-            continue
-        alone = replace(s, models=[model])
-        ctx = Context(exp_dir, alone, splits=(cfg.split,))
-        ic_single[model] = {"next_day": ctx.ic_next_day, "holding_period": ctx.cumulative_ic}
-        part, _ = replay(ctx, alone, dates, cfg, rates, progress, model, verbose=False)
-        for c in ("net", "gross", "turnover", "cost", "trades", "value"):
+        else:
+            alone = replace(s, models=[model])
+            ctx = Context(exp_dir, alone, splits=(cfg.split,))
+            ic_single[model] = {"next_day": ctx.ic_next_day, "holding_period": ctx.cumulative_ic}
+            part, part_holdings = replay(ctx, alone, dates, cfg, rates, progress, model, verbose=False)
+        for c in PER_PORTFOLIO:
             daily[f"{model}_{c}"] = part[c].to_numpy()
+        holdings += [{**h, "portfolio": model} for h in part_holdings]
+        extras[model] = _extras(part, cfg)
         names.append(model)
         print(f"  {model} alone: {cfg.budget:,.0f} -> {part['value'].iloc[-1]:,.0f}", flush=True)
 
@@ -291,7 +308,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     summary = {"ic_validation": context.ic_next_day, "ic_holding_period": context.cumulative_ic,
                "ic_used": context.cumulative_ic, "ic_single": ic_single, "models_alone": singles,
                "blend": list(s.models), "auto_selected": selection is not None,
-               "strategies": {}}
+               "strategies": {}, "extras": extras}
     for name in names:
         stats = performance(daily[f"{name}_net"])
         stats["gross_annual_return"] = float(daily[f"{name}_gross"].mean() * TRADING_DAYS)
