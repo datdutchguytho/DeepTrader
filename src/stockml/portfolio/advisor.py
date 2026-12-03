@@ -364,6 +364,29 @@ def outlook(market: Market, portfolios: dict[str, "Choice"], capital: float, day
     return {"day": np.arange(1, days + 1), "pnl": pnl}
 
 
+def outlook_market(exp_dir: Path, s: "AdvisorSettings", result: dict, holdings: dict[str, float],
+                   vol_model: str) -> Market:
+    """The advice's market with volatility, fat tails and co-movement from ``vol_model``.
+
+    The expected returns (the centre of the outlook) stay those of the advice; only the
+    risk changes. Used so the outlook has realistic tails even when the advice used the
+    deterministic method (normal shocks).
+    """
+    from dataclasses import replace
+
+    base: Market = result["market"]
+    if not vol_model:
+        return base
+    risky = replace(s, method="probabilistic", vol_model=vol_model, mean_model="")
+    context = Context(Path(exp_dir), risky, outside=saved_outside(Path(exp_dir), holdings))
+    other = context.market(pd.Timestamp(result["date"]), list(base.tickers))
+    if list(other.tickers) != list(base.tickers):
+        raise ValueError("The stocks differ from the advice's; press Optimise again.")
+    return Market(base.tickers, base.price, base.mu, other.vol, other.df, other.risk, base.signal,
+                  [n for n in other.notes if n.startswith("volatility") or n.startswith("co-movement")],
+                  base.locked)
+
+
 def market_drift(close: pd.DataFrame, date) -> float:
     """Long-run average daily return of an equal-weight portfolio of the stocks, up to ``date``."""
     returns = close.loc[:pd.Timestamp(date)].pct_change(fill_method=None)

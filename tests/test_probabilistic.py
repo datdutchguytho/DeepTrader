@@ -351,3 +351,16 @@ def test_profit_outlook(experiment):
     assert risky[:, -1].std() > risky[:, 4].std()
     up = outlook(market, {"c": chosen}, capital, days=63, hold_days=5, n=500, drift=0.001)["pnl"]["c"]
     assert up[:, -1].mean() > risky[:, -1].mean()
+
+
+def test_outlook_takes_fat_tails_from_a_distribution_model(experiment):
+    from stockml.portfolio.advisor import AdvisorSettings, advise, outlook_market
+
+    s = AdvisorSettings(models=["reversal"], method="deterministic", budget=10_000, scenarios=200)
+    result = advise(experiment, s, {})
+    assert np.isinf(result["market"].df).all()                 # deterministic: normal shocks
+    market = outlook_market(experiment, s, result, {}, "ewma_vol")
+    assert market.tickers == result["market"].tickers
+    assert np.allclose(market.mu, result["market"].mu)          # same centre
+    assert not np.allclose(market.vol, result["market"].vol)    # risk from the model
+    assert outlook_market(experiment, s, result, {}, "") is result["market"]

@@ -2,6 +2,10 @@
 
 ## 0.4.2 (2026-12-03)
 
+* The outlook takes volatility, fat tails and co-movement from a distribution model (GARCH by
+  default) even when the advice used the deterministic method, whose normal shocks understate
+  the worst cases. Selectable under *Risk and tails from*; the source is shown under the
+  charts (`advisor.outlook_market`).
 * **Profit outlook** (Trade Advisor): the recommended portfolio bought now and held for 1
   week to 6 months, simulated with the advice's risk model: distribution curve of the profit
   (loss red, profit blue), chance of a profit, expected and median profit, 5% worst case,

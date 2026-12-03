@@ -307,15 +307,28 @@ with right:
 # ------------------------------------------------------------- profit outlook --
 st.subheader("Outlook: how likely is a profit?")
 st.caption("The recommended portfolio bought now and **held without trading** for the chosen period, simulated "
-           f"{used.scenarios:,} times with the same risk model as above (fat tails, stocks falling together). "
+           f"{used.scenarios:,} times. Each stock's expected return is the advice's; the spread, fat tails and "
+           "co-movement come from the risk model chosen below. "
            "Costs are paid at the start; cash earns interest.")
 periods = {"1 week": 5, "2 weeks": 10, "1 month": 21, "3 months": 63, "6 months": 126}
 drift_per_year = (1 + result.get("market_drift", 0.0)) ** 252 - 1
-c = st.columns([4, 3, 2])
+c = st.columns([5, 4])
 period = c[0].segmented_control("Period", list(periods), default="1 month", key="outlook_period") or "1 month"
+own_risk = "the advice's own (normal, no fat tails)" if used.method == "deterministic" else \
+    f"the advice's own ({used.vol_model})"
+risk_options = ([m for m in distribution_models if m != used.vol_model] if used.method == "deterministic" else []) \
+    + [own_risk]
+if used.method == "deterministic" and "garch" in risk_options:
+    risk_options.insert(0, risk_options.pop(risk_options.index("garch")))
+risk_source = c[1].selectbox("Risk and tails from", risk_options, key="outlook_risk",
+                             help="Where the spread and the fat tails of the simulation come from. The "
+                                  "deterministic method uses normal shocks, which make crashes too rare; a "
+                                  "distribution model (GARCH, gru_t, ...) gives each stock its own volatility "
+                                  "and tail thickness, and bad days hit many stocks together.")
 drift_modes = {"history": f"the stocks' long-run average ({drift_per_year:+.1%} / year)",
                "none": "none: only the models' edge"}
-drift_mode = c[1].selectbox("Market growth assumed", list(drift_modes), format_func=drift_modes.get,
+c2 = st.columns([5, 4])
+drift_mode = c2[0].selectbox("Market growth assumed", list(drift_modes), format_func=drift_modes.get,
                             key="outlook_drift",
                             help="The models only rank stocks against each other, so their forecast says nothing "
                                  "about whether the market as a whole goes up. 'Long-run average' adds the "
@@ -325,14 +338,22 @@ drift_mode = c[1].selectbox("Market growth assumed", list(drift_modes), format_f
 objects = result.get("choice_objects", {})
 names = [result["chosen"]] + [n for n in ("do nothing", "keep holdings, invest new cash")
                               if n in objects and n != result["chosen"]]
-compare = c[2].multiselect("Compare with", names[1:], default=names[1:2], key="outlook_compare") \
+compare = c2[1].multiselect("Compare with", names[1:], default=names[1:2], key="outlook_compare") \
     if len(names) > 1 else []
 days = periods[period]
-cache_key = (id(result), days, drift_mode, tuple(compare))
+cache_key = (id(result), days, drift_mode, tuple(compare), risk_source)
 if objects and st.session_state.get("outlook_key") != cache_key:
     with st.spinner(f"Simulating {used.scenarios:,} paths over {days} days ..."):
+        try:
+            outlook_market = advisor.outlook_market(exp_dir, used, result, used_holdings,
+                                                    "" if risk_source == own_risk else risk_source)
+        except Exception as error:  # e.g. the model has no forecast for this date
+            st.warning(f"Could not use {risk_source} ({error}); the advice's own risk is used.")
+            outlook_market = result["market"]
+        st.session_state["outlook_market_notes"] = outlook_market.notes if outlook_market is not \
+            result["market"] else []
         st.session_state["outlook"] = advisor.outlook(
-            result["market"], {n: objects[n] for n in [result["chosen"], *compare]}, result["capital"], days,
+            outlook_market, {n: objects[n] for n in [result["chosen"], *compare]}, result["capital"], days,
             used.horizon_days, n=used.scenarios, seed=used.seed + 1,
             drift=result.get("market_drift", 0.0) if drift_mode == "history" else 0.0, cash_rate=used.cash_rate)
         st.session_state["outlook_key"] = cache_key
@@ -358,6 +379,10 @@ else:
     with right:
         show(charts.profit_chance(view["day"], view["pnl"]))
     show(charts.profit_fan(view["day"], main, result["chosen"]))
+    source = st.session_state.get("outlook_market_notes") or []
+    st.caption("Risk of this outlook: " + ("; ".join(source) if source else own_risk)
+               + (". ⚠️ Normal shocks: the worst cases are too mild." if not source and used.method ==
+                  "deterministic" else "."))
     st.caption(f"The models' forecast covers {used.horizon_days} trading days (your holding period); it is "
                "spread over those days and assumed to be used up after them, so a longer period adds only "
                "risk and the assumed market growth. In reality you would rebalance in between. One simulation "

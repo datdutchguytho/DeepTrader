@@ -137,8 +137,12 @@ nothing*) bought now and **held without trading** for 1 week to 6 months, and sh
 distribution of the profit, the chance of a profit, the expected and median profit, the 5%
 worst case and the chance of losing more than 10%, plus how these develop day by day.
 
-Each of the $n$ simulated paths draws daily returns $\varepsilon_{i,s}$ from the same risk
-model as the advice (factor shocks with a common stress variable, Student-$t$ stock shocks).
+Each of the $n$ simulated paths draws daily returns $\varepsilon_{i,s}$ from a risk model
+(factor shocks with a common stress variable, Student-$t$ stock shocks). By default this is a
+distribution model trained in the experiment (GARCH if there is one), **also when the advice
+used the deterministic method**: that method's normal shocks make crashes too rare, so the
+worst cases would look too mild. *Risk and tails from* on the page chooses the model; the
+expected returns stay the advice's.
 With $m_i$ the money in stock $i$, $c$ the cash, $C$ the trading costs, $\mu_i$ the expected
 return over the holding period of $H$ days, $d$ the assumed daily market growth and $r$ the
 interest rate per year, the profit after $t$ trading days is
