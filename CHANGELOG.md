@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.6 (2026-12-03)
+
+* **Skill-weighted blend** (`blend_weights: ic`; Trade Advisor *Weigh the models*, Strategy
+  Backtest): weights ∝ C⁻¹·IC from the validation period (C = how alike the models' scores
+  are, shrunk halfway), no weight for models without skill, equal weights as the fallback.
+  Used for the signal, the IC behind the expected returns and the live forecast; shown in the
+  advice notes and the backtest caption (`selection.ic_weights`). On the example experiment
+  the blend's test rank IC rose from 0.057 to 0.086.
+* Currency: when the exchange rate isn't saved yet, the Trade Republic preset counts in dollars
+  with a hint instead of stopping the page with an error.
+
 ## 0.5.5 (2026-12-03)
 
 * **Extended features** (`data.feature_set: extended`, Train page → Features): 12-1

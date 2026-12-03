@@ -221,6 +221,9 @@ with tab_new:
                                        help=help_of("candidates"))
         risk_model = c[2].selectbox("Co-movement from", ["pca", *(["factorvae"] if has_factorvae else [])],
                                     help=help_of("risk_model"))
+        weighting = {"ic": "by validation skill", "equal": "equally"}
+        blend_weights = c[2].selectbox("Weigh the models", list(weighting), format_func=weighting.get,
+                                       help=help_of("blend_weights"))
         with c[3]:
             allow_cash = st.checkbox("Allow cash", defaults.allow_cash, help=help_of("allow_cash"))
             whole_shares = st.checkbox("Whole shares", defaults.whole_shares, help=help_of("whole_shares"))
@@ -245,7 +248,7 @@ with tab_new:
                 whole_shares=whole_shares, candidates=int(candidates),
                 vol_model=vol_model if method == "probabilistic" else "",
                 mean_model=mean_model if method == "probabilistic" and mean_model != "blended scores" else "",
-                risk_model=risk_model, confidence=confidence, min_trade=min_trade))
+                risk_model=risk_model, confidence=confidence, min_trade=min_trade, blend_weights=blend_weights))
     st.caption("Monthly rebalancing over a year = 12 decisions (seconds). Daily = 252 decisions: a few minutes, "
                "longer with the probabilistic method; each model tested alone adds the same again. From a "
                "terminal: `python -m stockml.portfolio --help`.")
@@ -339,7 +342,11 @@ with tab_results:
                     "selected": st.column_config.CheckboxColumn("In blend"),
                     "decision": st.column_config.TextColumn("Decision", width="large"),
                 })
-    st.caption(f"Blend of {', '.join(blend_models)} · {config.get('method', config.get('style', ''))} · "
+    weights = summary.get("blend_weights")
+    blend_label = ", ".join(f"{m} {weights[m]:.0%}" for m in blend_models if m in weights) if weights else \
+        ", ".join(blend_models)
+    st.caption(f"Blend of {blend_label}{' (weighted by validation skill)' if weights else ''} · "
+               f"{config.get('method', config.get('style', ''))} · "
                f"period {config['split']} · rebalance every {config['rebalance_every']} day(s) · costs "
                f"{config['cost_bps']} bps + {config.get('fee_per_trade', 0):g} per trade · interest on cash: "
                f"{config.get('cash_interest', 'none')} · IC summed over the "

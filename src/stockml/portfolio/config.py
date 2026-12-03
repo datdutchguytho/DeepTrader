@@ -52,6 +52,9 @@ class PortfolioConfig:
                               "(empty = blended scores)")
     risk_model: str = opt("pca", "co-movement between stocks: 'pca' or 'factorvae'", choices=["pca", "factorvae"])
     confidence: bool = opt(False, "shrink scores the models are unsure about (MC dropout)")
+    blend_weights: str = opt("equal", "how the models' scores are combined: equal, or ic = weighted by "
+                                      "their skill on the validation period (models that say the same "
+                                      "thing share their weight)", choices=["equal", "ic"])
     min_trade: float = opt(0.0, "skip trades smaller than this amount of money")
     scenarios: int = opt(1000, "probabilistic: simulated outcomes per decision")
     home_currency: str = opt("", "your account's currency, e.g. EUR: all money (prices, values, profit, risk) "

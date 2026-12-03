@@ -516,3 +516,40 @@ def test_delisted_stocks_are_paid_out_at_the_delisting_return(experiment, tmp_pa
     assert results[-0.5] - results[0.0] == pytest.approx(-0.5 * paid / daily.loc[day - 1, "value"], rel=0.05)
     # the comparisons lose it too: equal weight drops on the day after the last price
     assert summary["survivorship"]["ended"] == 1
+
+
+def test_ic_weighted_blend(experiment, tmp_path):
+    import shutil
+
+    from stockml.portfolio.advisor import AdvisorSettings, Context
+    from stockml.portfolio.selection import ic_weights
+    from stockml.portfolio.signals import blended_signal, labels, rank_ic
+
+    exp = tmp_path / "exp"
+    shutil.copytree(experiment, exp, ignore=shutil.ignore_patterns("portfolios"))
+    base = pd.read_parquet(exp / "reversal" / "predictions.parquet")
+    rng = np.random.default_rng(0)
+    # "oracle" knows tomorrow (a lot of skill), "copy" repeats it, "noise" knows nothing
+    variants = {"oracle": base["label"] + rng.normal(0, base["label"].std() * 2, len(base)),
+                "noise": pd.Series(rng.normal(size=len(base)), index=base.index)}
+    variants["copy"] = variants["oracle"] + rng.normal(0, 1e-6, len(base))
+    for name, score in variants.items():
+        (exp / name).mkdir()
+        base.assign(score=score.to_numpy()).to_parquet(exp / name / "predictions.parquet")
+
+    found = ic_weights(exp, ["oracle", "noise"], horizon=1)
+    assert found["weights"]["oracle"] > 0.9 and found["weights"]["noise"] < 0.1
+    assert abs(sum(found["weights"].values()) - 1) < 1e-9
+    # two models that say the same thing share the weight one of them would get
+    shared = ic_weights(exp, ["oracle", "copy", "noise"], horizon=1)["weights"]
+    assert abs(shared["oracle"] - shared["copy"]) < 0.05 and shared["noise"] < 0.1
+    # the weighted blend ranks better than the equal one on the (unseen) test period
+    y = labels(exp, "oracle", "test")
+    equal = rank_ic(blended_signal(exp, ["oracle", "noise"], "test"), y)
+    weighted = rank_ic(blended_signal(exp, ["oracle", "noise"], "test", weights=found["weights"]), y)
+    assert weighted > equal
+    context = Context(exp, AdvisorSettings(models=["oracle", "noise"], blend_weights="ic"))
+    assert context.blend_weights == found["weights"]
+    assert any("weighted by validation skill" in n for n in context.market(context.signal.index[-1]).notes)
+    # no skill anywhere: equal weights
+    assert ic_weights(exp, ["noise"], horizon=1)["weights"] == {"noise": 1.0}

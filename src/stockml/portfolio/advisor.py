@@ -70,6 +70,9 @@ class AdvisorSettings:
                               "instead of the blended scores (empty = blended scores)")
     risk_model: str = opt("pca", "co-movement between stocks: 'pca' or 'factorvae'", choices=["pca", "factorvae"])
     confidence: bool = opt(False, "shrink scores the models are unsure about (MC dropout)")
+    blend_weights: str = opt("equal", "how the models' scores are combined: equal, or ic = weighted by "
+                                      "their skill on the validation period (models that say the same "
+                                      "thing share their weight)", choices=["equal", "ic"])
     scenarios: int = opt(2000, "number of simulated outcomes")
     min_trade: float = opt(0.0, "skip trades smaller than this amount (money); fixed fees make small trades "
                                 "expensive")
@@ -107,10 +110,11 @@ def decision_dates(exp_dir: Path, models: list[str]) -> tuple[list[pd.Timestamp]
     return sorted(common or []), live
 
 
-def signal_on(exp_dir: Path, models: list[str], date, confidence: bool) -> pd.Series:
+def signal_on(exp_dir: Path, models: list[str], date, confidence: bool,
+              weights: dict[str, float] | None = None) -> pd.Series:
     """Blended rank z-score of every stock on ``date``."""
     split = "live" if _split_of(exp_dir, models[0], date) == "live" else "test"
-    return blended_signal(exp_dir, models, split, confidence).loc[pd.Timestamp(date)].dropna()
+    return blended_signal(exp_dir, models, split, confidence, weights=weights).loc[pd.Timestamp(date)].dropna()
 
 
 def _split_of(exp_dir: Path, model: str, date) -> str:
@@ -122,7 +126,8 @@ def _split_of(exp_dir: Path, model: str, date) -> str:
 MIN_LAG_DAYS = 60   # a lag of the IC is only measured on at least this many validation days
 
 
-def ic_by_horizon(exp_dir: Path, models: list[str], horizon: int, close: pd.DataFrame) -> np.ndarray:
+def ic_by_horizon(exp_dir: Path, models: list[str], horizon: int, close: pd.DataFrame,
+                  weights: dict[str, float] | None = None) -> np.ndarray:
     """Rank IC of the validation signal with the return k days later, k = 0 .. horizon-1.
 
     k = 0 is the usual next-day IC. A 1-day signal usually decays fast, so holding for
@@ -130,7 +135,7 @@ def ic_by_horizon(exp_dir: Path, models: list[str], horizon: int, close: pd.Data
     validation days that have k more validation days after them, so a long horizon is
     measured on few days (and is noisy).
     """
-    signal = blended_signal(exp_dir, models, "valid")
+    signal = blended_signal(exp_dir, models, "valid", weights=weights)
     # Only returns that are known by the end of validation: no peeking into the test period.
     next_return = close.pct_change(fill_method=None).shift(-1).loc[: signal.index.max()]
     ranked_signal = signal.rank(axis=1)
@@ -246,11 +251,17 @@ class Context:
         self.returns = self.close.pct_change(fill_method=None)
         self.realised = self.returns.rolling(60, min_periods=30).std()
         splits = _splits_with_predictions(self.exp_dir, s.models[0], list(splits))
-        parts = [blended_signal(self.exp_dir, s.models, split, s.confidence) for split in splits]
+        self.blend_weights, self.weight_table = None, None
+        if s.blend_weights == "ic" and len(s.models) > 1:
+            from stockml.portfolio.selection import ic_weights
+            found = ic_weights(self.exp_dir, list(s.models), s.horizon_days)
+            self.blend_weights, self.weight_table = found["weights"], found["table"]
+        parts = [blended_signal(self.exp_dir, s.models, split, s.confidence, weights=self.blend_weights)
+                 for split in splits]
         self.signal = pd.concat(parts).sort_index()
         self.signal = self.signal[~self.signal.index.duplicated(keep="last")]
 
-        ic = ic_by_horizon(self.exp_dir, s.models, s.horizon_days, self.close)
+        ic = ic_by_horizon(self.exp_dir, s.models, s.horizon_days, self.close, self.blend_weights)
         self.ic_next_day, self.cumulative_ic = float(ic[0]), max(float(ic.sum()), 0.0)
 
         probabilistic = s.method == "probabilistic"
@@ -316,6 +327,9 @@ class Context:
                          f"{self.fx.loc[date]:.4f} {s.home_currency.upper()} per {s.stock_currency.upper()}; "
                          f"the exchange rate's volatility ({fx_vol:.1%} a year) is part of the risk")
 
+        if self.blend_weights:
+            notes.append("blend weighted by validation skill: " + ", ".join(
+                f"{m} {w:.0%}" for m, w in sorted(self.blend_weights.items(), key=lambda kv: -kv[1])))
         if self.mean_tables is not None:
             loc = self.mean_tables["loc"].reindex(index=[date], columns=tickers).iloc[0].fillna(0.0)
             mu = loc.to_numpy() * self.persistence

@@ -1,6 +1,7 @@
 """What to hold now: the best portfolio for a budget, costs and your current holdings."""
 
 from dataclasses import fields
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -65,6 +66,22 @@ if "advisor_selection" in st.session_state:
         })
 if not models:
     st.stop()
+blend_weights = "equal"
+if len(models) > 1:
+    weighting = {"equal": "equally", "ic": "by skill on the validation period"}
+    blend_weights = st.radio("Weigh the models", list(weighting), format_func=weighting.get, horizontal=True,
+                             index=1, key="advisor_blend_weights", help=spec["blend_weights"])
+    if blend_weights == "ic":
+        from stockml.portfolio.selection import ic_weights
+
+        @st.cache_data(show_spinner="Measuring the models on the validation period ...")
+        def cached_weights(path: str, chosen: tuple, horizon: int):
+            return ic_weights(Path(path), list(chosen), horizon)
+
+        found = cached_weights(str(exp_dir), tuple(models),
+                               int(st.session_state.get("advisor_horizon", defaults.horizon_days)))
+        st.caption("Weights: " + ", ".join(f"**{m}** {w:.0%}" for m, w in sorted(
+            found["weights"].items(), key=lambda kv: -kv[1])) + ". " + found["note"])
 dates, live = advisor.decision_dates(exp_dir, models)
 if not dates:
     st.error("These models have no forecasts in common.")
@@ -253,7 +270,7 @@ settings = AdvisorSettings(
     max_volatility=max_vol, max_cvar=max_cvar, max_weight=max_weight, allow_cash=allow_cash, cash_rate=cash_rate,
     whole_shares=whole_shares, candidates=int(candidates),
     home_currency=home_currency, fx_cost_bps=fx_cost, vol_model=vol_model, mean_model=mean_model,
-    risk_model=risk_model, confidence=confidence, min_trade=min_trade)
+    risk_model=risk_model, confidence=confidence, min_trade=min_trade, blend_weights=blend_weights)
 
 if st.button("🧮 Optimise", type="primary"):
     with st.spinner("Simulating outcomes and optimising ..."):

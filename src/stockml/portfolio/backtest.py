@@ -391,6 +391,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     summary = {"ic_validation": context.ic_next_day, "ic_holding_period": context.cumulative_ic,
                "ic_used": context.cumulative_ic, "ic_single": ic_single, "models_alone": singles,
                "blend": list(s.models), "auto_selected": selection is not None,
+               "blend_weights": context.blend_weights,
                "strategies": {}, "extras": extras}
     for name in names:
         stats = performance(daily[f"{name}_net"])

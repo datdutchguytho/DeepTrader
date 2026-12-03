@@ -41,6 +41,25 @@ The Results tab shows each model's numbers and the reason it was kept or left ou
 the test period is never looked at, the backtest stays an honest check of the choice.
 On the Trade Advisor page, the *✨ Choose automatically* button does the same.
 
+### Weighing the models by skill (`blend_weights: ic`)
+
+Instead of an equal average, the models can be weighted by how well they ranked stocks on
+the **validation** period, the way Grinold & Kahn combine signals to maximise the blend's IC:
+
+$$w \propto C^{-1}\,\text{IC},\qquad C = \tfrac12 I + \tfrac12\,\bar\rho,$$
+
+with IC each model's average next-day rank IC and $\bar\rho$ the average daily correlation
+between the models' scores. Two models that say the same thing share their weight instead
+of counting twice; shrinking $C$ halfway to the identity keeps one validation year from
+producing extreme weights. Models without skill (IC ≤ 0, or a signal that reverses over the
+holding period) get 0, negative weights are set to 0, and without any skill the weights stay
+equal. The same weights are used for the validation IC behind the expected returns, the
+test period and the live forecast. On the example experiment (lightgbm, gru,
+cross_attention, reversal) the test-period rank IC of the blend rose from 0.057 (equal) to
+0.086 (cross_attention 77%, lightgbm 12%, reversal 8%, gru 3%).
+
+Auto-selection (which models) and skill weights (how much each) can be combined.
+
 ## 2 · Expected returns: Grinold's rule
 
 $$

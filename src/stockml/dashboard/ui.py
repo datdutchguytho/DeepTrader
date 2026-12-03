@@ -112,6 +112,12 @@ def currency_controls(columns, preset: dict, help_home: str, help_cost: str, key
 
     options = ["", *fx.CURRENCIES]
     default = preset.get("home_currency", "")
+    missing = False
+    if default and default != "USD":
+        try:
+            fx.rate("USD", default)
+        except FileNotFoundError:          # don't block the page: count in dollars until it is saved
+            default, missing = "", preset.get("home_currency")
     home = columns[0].selectbox("Your currency", options, index=options.index(default),
                                 format_func=lambda c: c or "the stocks' (USD)", help=help_home, key=f"{key}_home")
     fx_cost = columns[1].number_input("Currency conversion (bps)", 0.0, 200.0, float(preset.get("fx_cost_bps", 0.0)),
@@ -124,4 +130,7 @@ def currency_controls(columns, preset: dict, help_home: str, help_cost: str, key
         except FileNotFoundError:
             columns[2].warning(f"Save the exchange rate {fx.pair('USD', home)} on the Data page "
                                "(📏 Benchmarks → Yahoo) first.")
+    if missing and not home:
+        columns[2].caption(f"Counting in dollars: to count in {missing}, save the exchange rate "
+                           f"{fx.pair('USD', missing)} on the Data page (📏 Benchmarks → Yahoo).")
     return home, fx_cost

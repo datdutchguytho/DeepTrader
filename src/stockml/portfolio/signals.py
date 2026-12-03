@@ -39,10 +39,19 @@ def rank_zscore(wide: pd.DataFrame) -> pd.DataFrame:
     return ranks.sub(ranks.mean(axis=1), axis=0).div(ranks.std(axis=1), axis=0)
 
 
+def weighted_mean(parts: list[pd.DataFrame], weights: list[float]) -> pd.DataFrame:
+    """Weighted average of (date x ticker) tables; where a table is missing, the others share."""
+    total = sum(p.fillna(0) * w for p, w in zip(parts, weights))
+    present = sum(p.notna().astype(float) * w for p, w in zip(parts, weights))
+    exists = sum(p.notna().astype(int) for p in parts) > 0
+    return (total / present.where(present > 0)).where(exists)
+
+
 def blended_signal(exp_dir: Path, models: list[str], split: str, confidence: bool = False,
-                   halflife: float = 0.0) -> pd.DataFrame:
+                   halflife: float = 0.0, weights: dict[str, float] | None = None) -> pd.DataFrame:
     """Standardised, optionally confidence-weighted and smoothed average of the models' scores.
 
+    ``weights`` (model -> weight, e.g. from ``selection.ic_weights``) instead of equal weights.
     Returns a (date x ticker) table for the days of ``split``.
     """
     parts = []
@@ -56,9 +65,8 @@ def blended_signal(exp_dir: Path, models: list[str], split: str, confidence: boo
             typical = scores.std(axis=1)
             z = z / (1 + spread.div(typical, axis=0) ** 2)
         parts.append(z)
-    signal = sum(p.fillna(0) for p in parts) / len(parts)
-    exists = sum(p.notna().astype(int) for p in parts) > 0
-    signal = signal.where(exists)
+    signal = weighted_mean(parts, [(weights or {}).get(m, 1.0) for m in models])
+    exists = signal.notna()
 
     if halflife > 0:
         signal = signal.ewm(halflife=halflife, ignore_na=True).mean().where(exists)

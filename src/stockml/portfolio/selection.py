@@ -30,10 +30,13 @@ from stockml.portfolio.signals import load_predictions, rank_zscore
 
 def _row_corr(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Pearson correlation per row (on ranks this is the rank IC), NaN-aware."""
+    import warnings
     ok = np.isfinite(a) & np.isfinite(b)
     a, b = np.where(ok, a, np.nan), np.where(ok, b, np.nan)
-    a = a - np.nanmean(a, axis=1, keepdims=True)
-    b = b - np.nanmean(b, axis=1, keepdims=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)          # empty days: NaN, dropped below
+        a = a - np.nanmean(a, axis=1, keepdims=True)
+        b = b - np.nanmean(b, axis=1, keepdims=True)
     with np.errstate(invalid="ignore", divide="ignore"):
         corr = np.nansum(a * b, axis=1) / np.sqrt(np.nansum(a * a, axis=1) * np.nansum(b * b, axis=1))
     corr[ok.sum(axis=1) <= 5] = np.nan
@@ -64,10 +67,9 @@ class Validation:
         self.future = [next_return.shift(-k).reindex(index=index, columns=columns).rank(axis=1).to_numpy()
                        for k in range(self.horizon)]
 
-    def blend(self, models: list[str]) -> pd.DataFrame:
-        parts = [self.z[m] for m in models]
-        signal = sum(p.fillna(0) for p in parts) / len(parts)
-        return signal.where(sum(p.notna().astype(int) for p in parts) > 0)
+    def blend(self, models: list[str], weights: dict[str, float] | None = None) -> pd.DataFrame:
+        from stockml.portfolio.signals import weighted_mean
+        return weighted_mean([self.z[m] for m in models], [(weights or {}).get(m, 1.0) for m in models])
 
     def stats(self, models: list[str]) -> dict:
         """Next-day IC (mean, t-statistic, IC/std) and the IC summed over the holding period."""
@@ -82,6 +84,47 @@ class Validation:
                 "ic_ir": float(ic.mean() / std) if std > 0 else np.nan,
                 "holding_ic": float(sum(np.nanmean(lag) for lag in lags if np.isfinite(lag).any())),
                 "days": len(ic)}
+
+
+def ic_weights(exp_dir: Path, models: list[str], horizon: int = 1, shrink: float = 0.5) -> dict:
+    """Weights that give the better models a bigger say, from the validation period only.
+
+    Combining signals to maximise the blend's IC (Grinold & Kahn): w ∝ C⁻¹ · ic, with ic each
+    model's average next-day rank IC and C the average daily correlation between the models'
+    scores (two models saying the same thing share their weight instead of counting twice).
+    C is shrunk halfway towards the identity because it is estimated on one validation year,
+    models without skill (IC ≤ 0, or a signal that reverses over the holding period) get 0,
+    and negative weights are set to 0 (never bet against a model). Falls back to equal
+    weights when no model shows skill.
+
+    Returns ``{"weights": {model: w}, "table": per-model IC and weight, "note": str}``.
+    """
+    val = Validation(Path(exp_dir), models, horizon)
+    names = [m for m in models if m in val.z]
+    rows, ic = [], []
+    for m in names:
+        stats = val.stats([m])
+        ok = stats["ic"] > 0 and not self_reverses(stats, val.horizon)
+        ic.append(stats["ic"] if ok and np.isfinite(stats["ic"]) else 0.0)
+        rows.append({"model": m, "ic": stats["ic"], "t_stat": stats["t_stat"], "holding_ic": stats["holding_ic"]})
+    ic = np.array(ic)
+    if not (ic > 0).any():
+        weights = {m: 1 / len(names) for m in names}
+        note = "No model showed skill on the validation period: equal weights."
+    else:
+        ranked = [val.z[m].rank(axis=1).to_numpy() for m in names]
+        c = np.eye(len(names))
+        for i in range(len(names)):
+            for j in range(i + 1, len(names)):
+                c[i, j] = c[j, i] = float(np.nanmean(_row_corr(ranked[i], ranked[j])))
+        c = np.nan_to_num(shrink * np.eye(len(names)) + (1 - shrink) * c)
+        raw = np.clip(np.linalg.solve(c, ic), 0, None)
+        raw = raw if raw.sum() > 0 else ic
+        weights = dict(zip(names, (raw / raw.sum()).tolist()))
+        note = "Weights ∝ C⁻¹·IC on the validation period (C = how alike the models' scores are, shrunk 50%)."
+    for row in rows:
+        row["weight"] = weights[row["model"]]
+    return {"weights": weights, "table": pd.DataFrame(rows), "note": note}
 
 
 def self_reverses(stats: dict, horizon: int) -> bool:
