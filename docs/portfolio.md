@@ -232,7 +232,8 @@ its trials. The Results table then shows two chances (Bailey & López de Prado, 
   $$SR^* = \sqrt{V}\left((1-\gamma)\,\Phi^{-1}\!\left(1-\tfrac1N\right)
   + \gamma\,\Phi^{-1}\!\left(1-\tfrac1{Ne}\right)\right),$$
 
-  with $V$ the variance of the trials' Sharpe ratios on the same period and
+  with $V$ the variance of the Sharpe ratios of the trials over the same days (with fewer
+  than 5 such trials: $1/T$, the variance of a measured Sharpe ratio without skill) and
   $\gamma\approx0.5772$. Above 95% is hard to explain by luck.
 
 The Results page (models) applies the same idea to choosing a model: with $N$ models the best

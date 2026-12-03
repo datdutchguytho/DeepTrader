@@ -16,7 +16,8 @@ Try enough strategies and one of them will look good by chance. Bailey & López 
 
       SR* = sqrt(V) ((1 - γ) Φ⁻¹(1 - 1/N) + γ Φ⁻¹(1 - 1/(N e)))
 
-  V is the variance of the trials' Sharpe ratios, γ = 0.5772 (Euler–Mascheroni).
+  V is the variance of the Sharpe ratios of the trials over the same days (1/T when there are
+  too few), γ = 0.5772 (Euler–Mascheroni).
 
 Every backtest records its portfolios in ``portfolios/_trials.jsonl``. Running the same
 settings again is not a new trial; deleting a backtest does not remove its trials — what
@@ -36,6 +37,7 @@ from scipy import stats
 
 EULER_GAMMA = 0.5772156649015329
 TRIALS_FILE = "_trials.jsonl"
+MIN_SPREAD_TRIALS = 5
 NOT_SETTINGS = {"name", "benchmarks", "each_model", "extra"}      # don't change a portfolio's result
 
 
@@ -64,21 +66,31 @@ def expected_max_sharpe(n_trials: int, sr_variance: float) -> float:
                                           + EULER_GAMMA * stats.norm.ppf(1 - 1 / (n * np.e))))
 
 
-def deflated_sharpe(returns, trial_srs) -> dict[str, float]:
+def deflated_sharpe(returns, trial_srs, n_trials: int | None = None) -> dict[str, float]:
     """PSR against 0 and against the luck threshold of all trials (daily Sharpe ratios).
 
-    When the trials' spread can't be measured (fewer than 2), the variance of a single Sharpe
-    estimate under no skill, 1/T, is used instead.
+    ``trial_srs``: Sharpe ratios of trials over the *same days* (their spread is V);
+    ``n_trials``: how many were tried in all on this period (default: ``len(trial_srs)``).
+    With fewer than ``MIN_SPREAD_TRIALS`` same-day trials (a backtest's own blend, top and equal
+    weight are too alike to measure a spread) 1/T is used: the variance of a measured Sharpe
+    ratio when there is no skill.
     """
     m = sharpe_moments(returns)
     trial_srs = np.asarray([s for s in trial_srs if np.isfinite(s)], dtype=float)
-    n = max(len(trial_srs), 1)
-    var = float(trial_srs.var(ddof=1)) if len(trial_srs) > 2 else 1.0 / max(m["days"], 2)
+    n = max(int(n_trials) if n_trials is not None else len(trial_srs), 1)
+    var = float(trial_srs.var(ddof=1)) if len(trial_srs) >= MIN_SPREAD_TRIALS else 1.0 / max(m["days"], 2)
     threshold = expected_max_sharpe(n, var)
     return {"psr": probabilistic_sharpe(m["sr"], m["days"], m["skew"], m["kurt"]),
             "dsr": probabilistic_sharpe(m["sr"], m["days"], m["skew"], m["kurt"], threshold),
             "trials": int(n), "luck_sharpe": float(threshold * np.sqrt(252)),
             "skew": m["skew"], "kurt": m["kurt"]}
+
+
+def deflate(returns, dates, tried: pd.DataFrame) -> dict[str, float]:
+    """Deflated Sharpe of one portfolio against the trial log of its period."""
+    dates = pd.to_datetime(pd.Series(dates))
+    same = tried[(tried["start"] == str(dates.min().date())) & (tried["end"] == str(dates.max().date()))]
+    return deflated_sharpe(returns, same["sr"].to_numpy(), n_trials=len(tried))
 
 
 # ----------------------------------------------------------------- trial log --
@@ -151,7 +163,7 @@ def trials(exp_dir: Path, split: str | None = None) -> pd.DataFrame:
 def deflate_backtest(exp_dir: Path, config: dict, daily: pd.DataFrame, portfolios: list[str]) -> dict[str, dict]:
     """Deflated Sharpe of each portfolio, counting every trial on the same period."""
     tried = trials(exp_dir, config.get("split"))
-    return {name: deflated_sharpe(daily[f"{name}_net"], tried["sr"].to_numpy()) for name in portfolios}
+    return {name: deflate(daily[f"{name}_net"], daily["date"], tried) for name in portfolios}
 
 
 def expected_best_tstat(n_models: int) -> float:

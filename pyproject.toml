@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stockml"
-version = "0.5.3"
+version = "0.5.4"
 description = "A readable lab for comparing machine-learning models on cross-sectional stock return prediction."
 readme = "README.md"
 requires-python = ">=3.10"

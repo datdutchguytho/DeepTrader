@@ -474,3 +474,45 @@ def test_calibration_scores_honest_and_overconfident_forecasts():
     assert summary["overconfident"]["inside_90"] < 0.7 and summary["overconfident"]["below_5"] > 0.12
     pit = table[table["portfolio"] == "honest"]["pit"]
     assert abs(pit.mean() - 0.5) < 0.05 and abs(pit.std() - (1 / 12) ** 0.5) < 0.03
+
+
+def test_delisted_stocks_are_paid_out_at_the_delisting_return(experiment, tmp_path):
+    import shutil
+
+    from stockml.data.survivorship import report
+    from stockml.portfolio.advisor import prices_wide
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+
+    exp = tmp_path / "exp"
+    shutil.copytree(experiment, exp, ignore=shutil.ignore_patterns("portfolios"))
+    assert report(prices_wide(exp))["only_survivors"]
+    cfg = PortfolioConfig(name="all", models=["reversal"], max_weight=0.3, rebalance_every=5, last_days=40)
+    first = run_portfolio(exp, cfg)
+    held = pd.read_parquet(first / "weights.parquet")
+    # a stock bought on the third decision stops trading two days later (before the next decision)
+    days = list(pd.read_parquet(first / "daily.parquet")["date"])
+    victim = held.loc[held["date"] == days[10]].sort_values("weight")["ticker"].iloc[-1]
+    stop = days[12]
+    prices = pd.read_parquet(exp / "prices.parquet")
+    prices[~((prices["ticker"] == victim) & (prices["date"] > stop))].to_parquet(exp / "prices.parquet")
+
+    info = report(prices_wide(exp))
+    assert not info["only_survivors"] and info["ended_on"] == {victim: str(pd.Timestamp(stop).date())}
+    results = {}
+    for loss in (0.0, -0.5):
+        out = run_portfolio(exp, PortfolioConfig(name=f"gone{loss}", models=["reversal"], max_weight=0.3,
+                                                 rebalance_every=5, last_days=40, delisting_return=loss))
+        daily = pd.read_parquet(out / "daily.parquet")
+        weights = pd.read_parquet(out / "weights.parquet")
+        summary = json.loads((out / "summary.json").read_text())
+        paid = summary["survivorship"]["paid_out"]["optimised"]
+        assert paid > 0                                              # it was held when it stopped
+        assert victim not in set(weights.loc[weights["date"] > stop, "ticker"])
+        day = daily.index[daily["optimised_delisted"] > 0][0]
+        assert daily.loc[day, "date"] > stop and daily.loc[day - 1, "date"] <= stop
+        results[loss] = daily.loc[day, "optimised_net"]
+    # losing half of the payout shows up as a loss of that size on that day
+    assert results[-0.5] - results[0.0] == pytest.approx(-0.5 * paid / daily.loc[day - 1, "value"], rel=0.05)
+    # the comparisons lose it too: equal weight drops on the day after the last price
+    assert summary["survivorship"]["ended"] == 1

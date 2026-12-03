@@ -82,7 +82,14 @@ jumps. Missing days are allowed; a stock is masked out on days it has no data.
    `tests/test_no_leakage.py` checks that changing future prices does not change
    past features.
 2. **Survivorship bias.** Today's large caps are the winners of the past. Trading
-   them since 2010 tests a universe you could not have picked in 2010.
+   them since 2010 tests a universe you could not have picked in 2010. The lab measures
+   it: the Data page (Explore) and every backtest say whether any stock stops trading
+   before the data ends. *Only survivors* means absolute returns are inflated; judge a
+   portfolio against equal weight of the same stocks (same bias) and an index. When a held
+   stock does stop trading, the backtest sells it at its last price plus the **delisting
+   return** (`delisting_return`, default −30%, after Shumway 1997; 0 for takeovers) instead
+   of keeping it at its last price forever. The equal-weight and top comparisons take the
+   same loss.
 3. **Execution assumptions.** The label is close-to-close: you assume you can trade at
    the same close you used to compute the signal. In reality you would trade the next
    open or later. Increase `cost_bps` to be conservative.

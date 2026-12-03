@@ -303,6 +303,15 @@ with tab_explore:
         cols[1].metric("Trading days", len(close))
         cols[2].metric("From", str(close.index.min().date()))
         cols[3].metric("Until", str(close.index.max().date()))
+        from stockml.data.survivorship import report as survivorship_report
+        survivors = survivorship_report(close)
+        if survivors["only_survivors"]:
+            st.info(f"**Survivorship bias.** {survivors['verdict']}", icon="⚠️")
+        else:
+            with st.expander(f"{survivors['ended']} stocks stop trading early (delisted or merged)"):
+                st.caption(survivors["verdict"])
+                st.dataframe(pd.DataFrame(list(survivors["ended_on"].items()), columns=["ticker", "last day"]),
+                             hide_index=True)
 
         st.subheader("One stock")
         ticker = st.selectbox("Stock", tickers)

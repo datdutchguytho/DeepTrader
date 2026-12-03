@@ -61,6 +61,9 @@ class PortfolioConfig:
     fx_cost_bps: float = opt(0.0, "extra cost per trade for converting currency, in basis points (e.g. 25 at "
                                   "brokers that convert automatically; 0 at Trade Republic, which trades US "
                                   "stocks in euros, the conversion being in the spread)")
+    delisting_return: float = opt(-0.30, "return on a held stock whose prices end before the data does "
+                                         "(delisted): sold at the last price times (1 + this). -0.30 follows "
+                                         "Shumway (1997) for performance delistings; 0 for takeovers")
     top_frac: float = opt(0.1, "comparison portfolio 'top': equal weights in this top fraction of the signal")
     extra: dict = field(default_factory=dict, metadata={"help": "free-form notes"})
 

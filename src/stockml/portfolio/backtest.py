@@ -174,13 +174,24 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
     rows, holdings, ex_ante_vol = [], [], np.nan
     days_to_next = pd.Series(dates[1:].append(dates[-1:] + pd.Timedelta(days=1)) - dates, index=dates).dt.days
     pending = None                                 # the last decision's forecast, waiting for the outcome
+    from stockml.data.survivorship import ended
+    gone = ended(context.close.drop(columns=context.outside, errors="ignore"))
 
     for i, date in enumerate(dates):
         price, price_next = close.loc[date], next_close.loc[date]
         if i > 0 and date.month != dates[i - 1].month:        # interest paid out monthly
             cash, accrued = cash + accrued, 0.0
         value = float((shares * price.reindex(shares.index)).sum()) + cash + accrued
-        row = {"date": date, "turnover": 0.0, "cost": 0.0, "trades": 0, "fees": 0.0}
+        row = {"date": date, "turnover": 0.0, "cost": 0.0, "trades": 0, "fees": 0.0, "delisted": 0.0}
+        dead = [t for t in shares.index if t in gone.index and gone[t] < date]
+        if dead:                                   # stopped trading: paid out at the delisting return
+            payout = float((shares[dead] * price[dead]).sum())
+            cash += payout * (1 + cfg.delisting_return)
+            shares = shares.drop(dead)
+            row["delisted"] = payout
+            if verbose:
+                print(f"  [{label}] {date.date()}: {', '.join(dead)} stopped trading; paid out "
+                      f"{payout * (1 + cfg.delisting_return):,.0f} ({cfg.delisting_return:+.0%})", flush=True)
         if i % cfg.rebalance_every == 0:
             settings = replace(s, cash_rate=float(rates.loc[date]))
             market = context.market(date, held=list(shares.index))
@@ -263,7 +274,7 @@ def calibration_summary(calibration: pd.DataFrame) -> dict[str, dict]:
 
 
 PER_PORTFOLIO = ("net", "gross", "turnover", "cost", "trades", "value", "fees", "interest", "positions",
-                 "cash_share", "ex_ante_vol", "top10_share")
+                 "cash_share", "ex_ante_vol", "top10_share", "delisted")
 
 
 def _extras(part: pd.DataFrame, cfg: PortfolioConfig) -> dict[str, float]:
@@ -316,7 +327,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # 1. the blend: the portfolio this backtest is about
     forecasts = {"optimised": []}
     blend, holdings = replay(context, s, dates, cfg, rates, progress, "blend", forecasts=forecasts["optimised"])
-    daily = blend.rename(columns={c: f"optimised_{c}" for c in ("net", "gross", "turnover", "cost", "trades")})
+    daily = blend.rename(columns={c: f"optimised_{c}" for c in ("net", "gross", "turnover", "cost", "trades", "delisted")})
     names = ["optimised"]
 
     # 2. every model on its own, same settings: what does each add?
@@ -347,6 +358,9 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # 3. simple comparisons with the blended signal: top 10% and all stocks, equally weighted
     close = context.close.ffill()
     next_returns = close.shift(-1).fillna(close) / close - 1
+    from stockml.data.survivorship import ended
+    for ticker, last in ended(context.close.drop(columns=context.outside, errors="ignore")).items():
+        next_returns.loc[last, ticker] = cfg.delisting_return     # the comparisons lose it the same way
     cost_rate = (cfg.cost_bps + (cfg.fx_cost_bps if cfg.advisor_settings().converts else 0.0)) / 1e4
     books = {name: Book() for name in ("top", "equal_weight")}
     money = {name: float(cfg.budget) for name in books}      # to charge the comparisons fixed fees
@@ -408,6 +422,11 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     traded = [n for n in names if f"{n}_net" in daily]
     overfitting.record_trials(exp_dir, cfg.to_dict(), daily, traded)
     summary["calibration"] = calibration_summary(calibration)
+    from stockml.data.survivorship import report
+    summary["survivorship"] = {**report(context.close.drop(columns=context.outside, errors="ignore")),
+                               "delisting_return": cfg.delisting_return,
+                               "paid_out": {n: float(daily[f"{n}_delisted"].sum()) for n in traded
+                                            if f"{n}_delisted" in daily}}
     summary["deflated"] = overfitting.deflate_backtest(exp_dir, cfg.to_dict(), daily, traded)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     write_progress(out, "done", progress.total, progress.total, time.time() - progress.started)

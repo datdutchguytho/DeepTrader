@@ -195,6 +195,8 @@ with tab_new:
                                        help=help_of("cash_interest"))
         cash_rate = c[1].number_input("Fixed rate (% per year)", 0.0, 20.0, 2.5, step=0.25,
                                       help="only used with 'fixed rate'") / 100
+        delisting = c[2].number_input("Delisting return (%)", -100.0, 50.0, defaults.delisting_return * 100,
+                                      step=5.0, help=help_of("delisting_return")) / 100
         home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, help_of("home_currency"),
                                                       help_of("fx_cost_bps"), key=f"bt_{broker}")
 
@@ -239,7 +241,7 @@ with tab_new:
                 each_model=each_model, rebalance_every=rebalance_every, method=method, budget=budget,
                 cost_bps=cost_bps, fee_per_trade=fee, max_volatility=max_vol, max_cvar=max_cvar,
                 max_weight=max_weight, allow_cash=allow_cash, cash_interest=cash_interest, cash_rate=cash_rate,
-                home_currency=home_currency, fx_cost_bps=fx_cost,
+                home_currency=home_currency, fx_cost_bps=fx_cost, delisting_return=delisting,
                 whole_shares=whole_shares, candidates=int(candidates),
                 vol_model=vol_model if method == "probabilistic" else "",
                 mean_model=mean_model if method == "probabilistic" and mean_model != "blended scores" else "",
@@ -367,8 +369,7 @@ with tab_results:
     ic_single = summary.get("ic_single", {})
     # Deflated Sharpe: recomputed with every trial so far on this period (later trials count too)
     tried = overfitting.trials(exp_dir, config.get("split"))
-    deflated = {n: overfitting.deflated_sharpe(daily[f"{n}_net"], tried["sr"].to_numpy())
-                for n in shown if n not in benchmarks}
+    deflated = {n: overfitting.deflate(daily[f"{n}_net"], daily["date"], tried) for n in shown if n not in benchmarks}
     rows = []
     for n in shown:
         stats = {}
@@ -410,8 +411,7 @@ with tab_results:
     })
     if deflated:
         n_trials = max(len(tried), 1)
-        luck = overfitting.expected_max_sharpe(n_trials, float(tried["sr"].var(ddof=1)) if len(tried) > 2 else
-                                                1.0 / max(len(daily), 2)) * 252 ** 0.5
+        luck = next(iter(deflated.values()))["luck_sharpe"]
         st.caption(f"**{n_trials} portfolio(s) tried on the {config.get('split')} period** so far (deleting a "
                    f"backtest doesn't remove them). The best of that many without any skill would reach a Sharpe "
                    f"of about **{luck:.2f}** by luck alone; *… after all trials* is the chance of beating that. "
@@ -452,6 +452,16 @@ with tab_results:
         st.info("No benchmark in this backtest. To compare with the S&P 500 or a world ETF: save SPY / URTH on the "
                 "Data page → 📏 Benchmarks, then choose them under *Compare with* on the New backtest tab and "
                 "run it again.")
+
+    survivors = summary.get("survivorship")
+    if survivors and survivors["only_survivors"]:
+        st.info(f"**Survivorship bias.** {survivors['verdict']}")
+    elif survivors:
+        lost = {("blend" if k == "optimised" else k): v for k, v in survivors.get("paid_out", {}).items() if v > 0}
+        st.caption(f"**Survivorship.** {survivors['verdict']} Delisting return used: "
+                   f"{survivors['delisting_return']:+.0%}."
+                   + (" Paid out of positions that stopped trading: "
+                      + ", ".join(f"{n} {v:,.0f}" for n, v in lost.items()) + "." if lost else ""))
 
     # ------------------------------------------------------ money of one portfolio --
     with_money = [n for n in traded if n in extras]

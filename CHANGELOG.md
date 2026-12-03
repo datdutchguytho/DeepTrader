@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.4 (2026-12-03)
+
+* **Survivorship bias.** `stockml.data.survivorship` reports whether any stock stops trading
+  before the data ends; the Data page (Explore) and Strategy Backtest results warn when a
+  dataset holds only survivors and say how to judge the result instead. A held stock that
+  stops trading is sold at its last price plus the **delisting return** (`delisting_return`,
+  default −30%, Shumway 1997), also in the equal-weight and top comparisons; payouts are
+  saved per portfolio (`<name>_delisted`, `summary["survivorship"]`).
+* Deflated Sharpe: the spread of Sharpe ratios is measured on trials over the same days
+  (at least 5), otherwise the no-skill variance 1/T is used; the luck threshold is no longer
+  distorted by backtests of different lengths.
+
 ## 0.5.3 (2026-12-03)
 
 * **Calibration: did the predictions come true?** Every backtest decision records the Trade
