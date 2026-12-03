@@ -566,3 +566,87 @@ def efficient_frontier(points: pd.DataFrame, choices: pd.DataFrame, risk: str) -
     return layout(fig, "Efficient frontier: more risk, more expected return", xaxis_title=label,
                   yaxis_title="expected return (after costs for the choices)", xaxis_tickformat=".1%",
                   yaxis_tickformat=".2%")
+
+
+# ------------------------------------------------------------------ profit outlook --
+PROFIT, LOSS = "#2370cd", "#b42324"          # the diverging poles: gain blue, loss red
+
+
+def _density(values: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """Gaussian kernel density (Silverman's bandwidth), evaluated on ``grid``."""
+    values = values[np.isfinite(values)]
+    sd = values.std()
+    iqr = np.subtract(*np.quantile(values, [0.75, 0.25]))
+    bandwidth = 0.9 * min(sd, iqr / 1.34 if iqr > 0 else sd) * len(values) ** -0.2 or 1.0
+    z = (grid[:, None] - values[None, :]) / bandwidth
+    return np.exp(-0.5 * z ** 2).sum(axis=1) / (len(values) * bandwidth * np.sqrt(2 * np.pi))
+
+
+def profit_density(outcomes: dict[str, np.ndarray], label: str) -> go.Figure:
+    """Distribution of the profit after ``label``: the first portfolio filled (blue = profit,
+    red = loss), the others as lines in their own colour."""
+    every = np.concatenate(list(outcomes.values()))
+    low, high = np.quantile(every, [0.002, 0.998])
+    pad = 0.05 * (high - low)
+    grid = np.linspace(low - pad, high + pad, 400)
+    fig = go.Figure()
+    for i, (name, pnl) in enumerate(outcomes.items()):
+        y = _density(pnl, grid)
+        chance = float(np.mean(pnl > 0))
+        if i == 0:
+            for mask, color, part in ((grid <= 0, LOSS, "loss"), (grid >= 0, PROFIT, "profit")):
+                if mask.any():
+                    fig.add_trace(go.Scatter(x=grid[mask], y=y[mask], fill="tozeroy", mode="lines",
+                                             line=dict(color=color, width=2), opacity=0.9,
+                                             name=f"{name}: {part} ({chance if part == 'profit' else 1 - chance:.0%})",
+                                             hovertemplate="%{x:,.0f}<extra></extra>"))
+            median = float(np.median(pnl))
+            fig.add_vline(x=median, line=dict(color="#191919", width=1, dash="dot"),
+                          annotation_text=f"median {median:+,.0f}", annotation_position="top right")
+        else:
+            fig.add_trace(go.Scatter(x=grid, y=y, mode="lines", name=f"{name} (profit {chance:.0%})",
+                                     line=dict(color=CHOICE_COLORS.get(name, GREYS[0]), width=2, dash="dash"),
+                                     hovertemplate="%{x:,.0f}<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color=GREYS[0], width=1))
+    fig = layout(fig, f"Profit or loss after {label} (in money, after costs)", xaxis_title="profit",
+                 yaxis_title="likelihood")
+    fig.update_yaxes(showticklabels=False)
+    fig.update_xaxes(tickformat=",.0f")
+    return fig
+
+
+def profit_fan(day: np.ndarray, pnl: np.ndarray, name: str) -> go.Figure:
+    """Range of the profit over time: median, middle 50% and 90% of the simulated outcomes."""
+    q = np.quantile(pnl, [0.05, 0.25, 0.5, 0.75, 0.95], axis=0)
+    fig = go.Figure()
+    for lo, hi, alpha, label in ((0, 4, 0.15, "90% of outcomes"), (1, 3, 0.3, "middle 50%")):
+        fig.add_trace(go.Scatter(x=day, y=q[hi], mode="lines", line=dict(width=0), showlegend=False,
+                                 hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=day, y=q[lo], mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=f"rgba(35,112,205,{alpha})", name=label, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=day, y=q[2], mode="lines", name="median", line=dict(color=PROFIT, width=2),
+                             hovertemplate="day %{x}: %{y:+,.0f}<extra>median</extra>"))
+    fig.add_trace(go.Scatter(x=day, y=q[0], mode="lines", name="5% worst case", line=dict(color=LOSS, width=1.5,
+                                                                                          dash="dot"),
+                             hovertemplate="day %{x}: %{y:+,.0f}<extra>5% worst</extra>"))
+    fig.add_hline(y=0, line=dict(color=GREYS[0], width=1))
+    fig = layout(fig, f"{name}: range of the profit day by day", xaxis_title="trading days from now",
+                 yaxis_title="profit", unified=True)
+    fig.update_yaxes(tickformat=",.0f")
+    return fig
+
+
+def profit_chance(day: np.ndarray, pnl: dict[str, np.ndarray]) -> go.Figure:
+    """Chance of being in profit after each day, per portfolio."""
+    fig = go.Figure()
+    for i, (name, values) in enumerate(pnl.items()):
+        fig.add_trace(go.Scatter(x=day, y=(values > 0).mean(axis=0), mode="lines", name=name,
+                                 line=dict(color="#191919" if i == 0 else CHOICE_COLORS.get(name, GREYS[0]),
+                                           width=2, dash="solid" if i == 0 else "dash"),
+                                 hovertemplate="day %{x}: %{y:.0%}<extra>" + name + "</extra>"))
+    fig.add_hline(y=0.5, line=dict(color=GREYS[2], width=1, dash="dot"), annotation_text="coin flip",
+                  annotation_position="bottom right")
+    fig = layout(fig, "Chance of being in profit, day by day", xaxis_title="trading days from now",
+                 yaxis_title="chance of profit", unified=True, yaxis_tickformat=".0%")
+    fig.update_yaxes(range=[0, 1])
+    return fig

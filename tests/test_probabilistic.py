@@ -324,3 +324,30 @@ def test_trade_republic_import(tmp_path, monkeypatch):
     found = bi.openfigi(["US0378331005", "IE00B4L5Y983", "XX0000000000"], {"AAPL"})
     assert found["US0378331005"][0] == "AAPL" and found["IE00B4L5Y983"][0] == "EUNL.DE"
     assert "XX0000000000" not in found
+
+
+def test_profit_outlook(experiment):
+    from stockml.portfolio.advisor import AdvisorSettings, Choice, advise, outlook
+
+    s = AdvisorSettings(models=["reversal"], method="probabilistic", vol_model="ewma_vol", budget=10_000,
+                        horizon_days=5, scenarios=500, cash_rate=0.03)
+    result = advise(experiment, s, {})
+    market, capital = result["market"], result["capital"]
+    chosen = result["choice_objects"][result["chosen"]]
+    cash_only = Choice("cash", np.zeros(len(market.tickers)), np.zeros(len(market.tickers)), capital, 0.0, 0)
+    view = outlook(market, {"chosen": chosen, "cash": cash_only}, capital, days=21, hold_days=5, n=500,
+                   seed=s.seed)
+    assert view["pnl"]["chosen"].shape == (500, 21) and list(view["day"]) == list(range(1, 22))
+    # cash only: no risk, just interest
+    assert np.allclose(view["pnl"]["cash"][:, -1], capital * 0.0 * 21 / 252)
+    view = outlook(market, {"cash": cash_only}, capital, days=21, hold_days=5, n=10, cash_rate=0.03)
+    assert np.allclose(view["pnl"]["cash"][:, -1], capital * 0.03 * 21 / 252)
+    # over the holding period it matches the advice's own simulation (same shocks, same edge)
+    same = outlook(market, {"chosen": chosen}, capital, days=5, hold_days=5, n=500, seed=s.seed,
+                   cash_rate=s.cash_rate)["pnl"]["chosen"][:, -1]
+    assert np.allclose(same, result["scenarios_pnl"][chosen.name], rtol=1e-6, atol=1e-6)
+    # the spread grows with time, and market growth shifts the outcomes up
+    risky = outlook(market, {"c": chosen}, capital, days=63, hold_days=5, n=500)["pnl"]["c"]
+    assert risky[:, -1].std() > risky[:, 4].std()
+    up = outlook(market, {"c": chosen}, capital, days=63, hold_days=5, n=500, drift=0.001)["pnl"]["c"]
+    assert up[:, -1].mean() > risky[:, -1].mean()

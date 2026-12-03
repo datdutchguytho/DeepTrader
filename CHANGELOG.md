@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 (2026-12-03)
+
+* **Profit outlook** (Trade Advisor): the recommended portfolio bought now and held for 1
+  week to 6 months, simulated with the advice's risk model: distribution curve of the profit
+  (loss red, profit blue), chance of a profit, expected and median profit, 5% worst case,
+  chance of losing more than 10%, chance of profit day by day and a fan chart of the range.
+  Compared with *do nothing* when you hold stocks. Optional market growth (the stocks'
+  long-run average) or none. `advisor.outlook`, documented in docs/optimiser.md.
+
 ## 0.4.1 (2026-12-03)
 
 * **Strategy Backtest: every model in every chart.** With *Also test each model alone* (now on

@@ -130,6 +130,38 @@ table shows expected profit, volatility, VaR and CVaR, costs, and that probabili
 histogram shows the whole distribution of profit or loss per choice. The efficient frontier
 shows how much expected return each extra unit of risk buys.
 
+## Outlook: the chance of a profit
+
+Under the advice, the page simulates the recommended portfolio (and, if you hold stocks, *do
+nothing*) bought now and **held without trading** for 1 week to 6 months, and shows the
+distribution of the profit, the chance of a profit, the expected and median profit, the 5%
+worst case and the chance of losing more than 10%, plus how these develop day by day.
+
+Each of the $n$ simulated paths draws daily returns $\varepsilon_{i,s}$ from the same risk
+model as the advice (factor shocks with a common stress variable, Student-$t$ stock shocks).
+With $m_i$ the money in stock $i$, $c$ the cash, $C$ the trading costs, $\mu_i$ the expected
+return over the holding period of $H$ days, $d$ the assumed daily market growth and $r$ the
+interest rate per year, the profit after $t$ trading days is
+
+$$
+P_t = \sum_i m_i \Big( \sum_{s=1}^{t} \varepsilon_{i,s} + \mu_i \frac{\min(t, H)}{H} + d\,t \Big)
+      - C + c\, r\, \frac{t}{252},
+$$
+
+and the chance of a profit is the share of paths with $P_t > 0$. Two assumptions matter:
+
+* **The models' edge is used up after the holding period.** Their forecasts are measured
+  (by the IC) only up to $H$ days, so a longer period adds risk but no more edge. In reality
+  you would rebalance in between, which the Strategy Backtest simulates.
+* **Market growth $d$.** The models rank stocks against each other; they say nothing about
+  the market as a whole. *Long-run average* sets $d$ to the average daily return of an
+  equal-weight portfolio of the stocks up to the decision date. A dataset of today's
+  companies overstates it (the ones that failed are missing), so *none* ($d = 0$) is the
+  cautious choice.
+
+Returns are added up rather than compounded, as in the advice's own simulation; over a few
+months the difference is small.
+
 ## Limits
 
 * Prices are the last close in the dataset; real fills differ (spread, market impact).

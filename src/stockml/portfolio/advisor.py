@@ -314,12 +314,19 @@ def simulate(market: Market, horizon: int, n: int, seed: int = 0) -> np.ndarray:
     scaled by a common random "market stress" variable, so crashes hit many stocks on
     the same day. Shocks are standardised so the variances match the risk model.
     """
+    total = np.zeros((n, len(market.tickers)))
+    for day in daily_shocks(market, horizon, n, seed):
+        total += day
+    return total + market.mu
+
+
+def daily_shocks(market: Market, horizon: int, n: int, seed: int = 0):
+    """One (n, stocks) array of simulated daily returns (without the expected return) per day."""
     rng = np.random.default_rng(seed)
     exposures, idio_sd = market.risk.exposures, np.sqrt(np.maximum(market.risk.idio, 0))
     df = market.df
     fat = np.isfinite(df).any()
     market_df = float(np.median(df[np.isfinite(df)])) if fat else np.inf
-    total = np.zeros((n, len(market.tickers)))
     for _ in range(horizon):
         factors = rng.standard_normal((n, exposures.shape[1]))
         if fat:
@@ -330,8 +337,38 @@ def simulate(market: Market, horizon: int, n: int, seed: int = 0) -> np.ndarray:
         if finite.any():
             d = df[finite]
             shocks[:, finite] = rng.standard_t(d, size=(n, finite.sum())) * np.sqrt((d - 2) / d)
-        total += factors @ exposures.T + shocks * idio_sd
-    return total + market.mu
+        yield factors @ exposures.T + shocks * idio_sd
+
+
+def outlook(market: Market, portfolios: dict[str, "Choice"], capital: float, days: int, hold_days: int,
+            n: int = 2000, seed: int = 0, drift: float = 0.0, cash_rate: float = 0.0) -> dict:
+    """Profit or loss of each portfolio, bought now and held for ``days`` trading days.
+
+    Every portfolio sees the same simulated days (so they can be compared outcome by outcome).
+    The models' expected return (``market.mu``, for the holding period) is spread evenly over
+    the first ``hold_days`` days and assumed to be used up after that; ``drift`` is a daily
+    return every stock earns on top (the market's long-run average, or 0). Trading costs are
+    paid on day 0; cash earns ``cash_rate`` per year. No trading during the period.
+
+    Returns ``{"day": [1..days], "pnl": {name: (n, days) array of profit in money}}``.
+    """
+    money = {name: c.weights * capital for name, c in portfolios.items()}
+    pnl = {name: np.zeros((n, days)) for name in portfolios}
+    total = np.zeros((n, len(market.tickers)))
+    for t, day in enumerate(daily_shocks(market, days, n, seed), start=1):
+        total += day
+        edge = market.mu * min(t, hold_days) / max(hold_days, 1) + drift * t
+        for name, c in portfolios.items():
+            pnl[name][:, t - 1] = ((total + edge) @ money[name] - c.cost
+                                   + max(c.cash, 0.0) * cash_rate * t / TRADING_DAYS)
+    return {"day": np.arange(1, days + 1), "pnl": pnl}
+
+
+def market_drift(close: pd.DataFrame, date) -> float:
+    """Long-run average daily return of an equal-weight portfolio of the stocks, up to ``date``."""
+    returns = close.loc[:pd.Timestamp(date)].pct_change(fill_method=None)
+    daily = returns.mean(axis=1).dropna()
+    return float(daily.mean()) if len(daily) > 20 else 0.0
 
 
 # ---------------------------------------------------------------------- optimiser --
@@ -621,6 +658,7 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
             "held_value": held_value, "unknown": unknown, "outside": outside, "market": market,
             "choices": table, "trades": trades, "switch": switch, "verdict": verdict,
             "chosen": chosen.name, "scenarios_pnl": {c.name: choice_pnl(c, capital, scenarios, interest) for c in choices},
+            "choice_objects": {c.name: c for c in choices}, "market_drift": market_drift(close, date),
             "settings": asdict(s)}
 
 

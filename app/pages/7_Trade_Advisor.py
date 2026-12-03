@@ -304,6 +304,66 @@ with left:
 with right:
     show(charts.weights_comparison(result["trades"]))
 
+# ------------------------------------------------------------- profit outlook --
+st.subheader("Outlook: how likely is a profit?")
+st.caption("The recommended portfolio bought now and **held without trading** for the chosen period, simulated "
+           f"{used.scenarios:,} times with the same risk model as above (fat tails, stocks falling together). "
+           "Costs are paid at the start; cash earns interest.")
+periods = {"1 week": 5, "2 weeks": 10, "1 month": 21, "3 months": 63, "6 months": 126}
+drift_per_year = (1 + result.get("market_drift", 0.0)) ** 252 - 1
+c = st.columns([4, 3, 2])
+period = c[0].segmented_control("Period", list(periods), default="1 month", key="outlook_period") or "1 month"
+drift_modes = {"history": f"the stocks' long-run average ({drift_per_year:+.1%} / year)",
+               "none": "none: only the models' edge"}
+drift_mode = c[1].selectbox("Market growth assumed", list(drift_modes), format_func=drift_modes.get,
+                            key="outlook_drift",
+                            help="The models only rank stocks against each other, so their forecast says nothing "
+                                 "about whether the market as a whole goes up. 'Long-run average' adds the "
+                                 "average daily return of these stocks in the data (an equal-weight portfolio, "
+                                 "up to the decision date); a dataset of today's large companies overstates it "
+                                 "(the ones that failed are missing). 'None' is the cautious view.")
+objects = result.get("choice_objects", {})
+names = [result["chosen"]] + [n for n in ("do nothing", "keep holdings, invest new cash")
+                              if n in objects and n != result["chosen"]]
+compare = c[2].multiselect("Compare with", names[1:], default=names[1:2], key="outlook_compare") \
+    if len(names) > 1 else []
+days = periods[period]
+cache_key = (id(result), days, drift_mode, tuple(compare))
+if objects and st.session_state.get("outlook_key") != cache_key:
+    with st.spinner(f"Simulating {used.scenarios:,} paths over {days} days ..."):
+        st.session_state["outlook"] = advisor.outlook(
+            result["market"], {n: objects[n] for n in [result["chosen"], *compare]}, result["capital"], days,
+            used.horizon_days, n=used.scenarios, seed=used.seed + 1,
+            drift=result.get("market_drift", 0.0) if drift_mode == "history" else 0.0, cash_rate=used.cash_rate)
+        st.session_state["outlook_key"] = cache_key
+if not objects:
+    st.info("Press Optimise again to see the outlook (this result was made by an older version).")
+else:
+    view = st.session_state["outlook"]
+    main = view["pnl"][result["chosen"]]
+    final = main[:, -1]
+    capital = result["capital"]
+    c = st.columns(5)
+    c[0].metric(f"Chance of profit in {period}", f"{np.mean(final > 0):.0%}")
+    c[1].metric("Expected profit", f"{final.mean():+,.0f}", f"{final.mean() / capital:+.2%}", delta_color="off")
+    c[2].metric("Median (half do better)", f"{np.median(final):+,.0f}", f"{np.median(final) / capital:+.2%}",
+                delta_color="off")
+    worst = np.quantile(final, 0.05)
+    c[3].metric("5% worst case", f"{worst:+,.0f}", f"{worst / capital:+.2%}", delta_color="off",
+                help="In 1 of 20 outcomes the result is this bad or worse.")
+    c[4].metric("Chance of losing > 10%", f"{np.mean(final < -0.1 * capital):.1%}")
+    left, right = st.columns(2)
+    with left:
+        show(charts.profit_density({n: v[:, -1] for n, v in view["pnl"].items()}, period))
+    with right:
+        show(charts.profit_chance(view["day"], view["pnl"]))
+    show(charts.profit_fan(view["day"], main, result["chosen"]))
+    st.caption(f"The models' forecast covers {used.horizon_days} trading days (your holding period); it is "
+               "spread over those days and assumed to be used up after them, so a longer period adds only "
+               "risk and the assumed market growth. In reality you would rebalance in between. One simulation "
+               "is only as good as its inputs: the expected returns come from the validation IC, the risk from "
+               "the risk model above.")
+
 st.subheader(f"Orders for: {result['chosen']}")
 trades = result["trades"]
 orders = trades[trades["action"] != "keep"][["ticker", "action", "trade_shares", "price", "trade_value",
