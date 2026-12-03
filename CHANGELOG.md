@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-12-03)
+
+* **Paper trading** (`stockml.portfolio.paper`): follow the Trade Advisor's advice with
+  pretend money from today on. Marks to market every new day, decides every holding period,
+  logs trades and each decision's predicted outlook next to what then happened.
+  Started from the Trade Advisor; new **Paper Trading** page with value chart, decisions
+  (predicted vs realised), holdings, trades and the schedule command.
+* **Daily runs**: `python -m stockml.daily --paper NAMES --update --retrain` downloads new
+  prices, retrains into a new experiment and steps the paper portfolios; cron example in
+  `docs/portfolio.md`.
+* CI: actions bumped to `checkout@v5` / `setup-python@v6` (Node 24).
+
 ## 0.5.8 (2026-12-03)
 
 * **Continuous integration**: `.github/workflows/tests.yml` lints (pyflakes) and runs the

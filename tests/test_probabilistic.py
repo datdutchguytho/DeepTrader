@@ -577,3 +577,47 @@ def test_tuning_search_on_validation(experiment, data, tmp_path):
     assert not (out / "_work").exists()
     # the luck threshold grows with the spread of the trials
     assert tuning.luck_gain([0.01, 0.02, 0.03]) < tuning.luck_gain([0.0, 0.02, 0.04])
+
+
+def test_paper_trading_follows_the_advice_day_by_day(experiment, tmp_path, monkeypatch):
+    import shutil
+
+    from stockml.portfolio import paper
+    from stockml.portfolio.advisor import AdvisorSettings, prices_wide
+
+    monkeypatch.setattr(paper, "PAPER_DIR", tmp_path / "paper")
+    exp = tmp_path / "exp"
+    shutil.copytree(experiment, exp, ignore=shutil.ignore_patterns("portfolios"))
+    # "yesterday's" experiment: the last 15 days are not known yet
+    full = {m: pd.read_parquet(exp / m / "predictions.parquet") for m in ("reversal",)}
+    prices = pd.read_parquet(exp / "prices.parquet")
+    days = sorted(full["reversal"]["date"].unique())
+    cut = days[-16]
+    for m, frame in full.items():
+        frame[frame["date"] <= cut].to_parquet(exp / m / "predictions.parquet")
+    prices[prices["date"] <= cut].to_parquet(exp / "prices.parquet")
+
+    s = AdvisorSettings(models=["reversal"], horizon_days=5, max_weight=0.3, fee_per_trade=1.0)
+    paper.create("p", exp, s, 10_000, follow_newest=False)
+    first = paper.step("p")
+    assert first["decided"]["date"] == str(pd.Timestamp(cut).date()) and first["marked"] == 1
+    assert paper.step("p")["decided"] is None                      # nothing new: no second decision
+
+    # the data grows by 15 days (as after a retrain): mark each day, decide every 5 days
+    for m, frame in full.items():
+        frame.to_parquet(exp / m / "predictions.parquet")
+    prices.to_parquet(exp / "prices.parquet")
+    report = paper.step("p")
+    assert report["marked"] == 15 and report["decided"] is not None
+    log = paper.record("p")
+    assert len(log["decisions"]) == 2 and len(log["values"]) == 16
+    # the books balance: last value = cash + shares at the last close
+    close = prices_wide(exp).ffill().iloc[-1]
+    state = log["state"]
+    held = state["cash"] + sum(q * close[t] for t, q in state["shares"].items())
+    trades_cost = log["decisions"]["costs"].iloc[-1]
+    assert log["values"]["value"].iloc[-1] == pytest.approx(held + trades_cost, rel=1e-6)
+    # the first decision's outcome is now known: its period has closed
+    assert bool(log["decisions"]["closed"].iloc[0]) and np.isfinite(log["decisions"]["realised"].iloc[0])
+    with pytest.raises(FileExistsError):
+        paper.create("p", exp, s, 1)

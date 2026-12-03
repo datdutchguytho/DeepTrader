@@ -259,6 +259,40 @@ The Results page (models) applies the same idea to choosing a model: with $N$ mo
 rank-IC t-statistic expected by luck alone is $SR^*$ with $V = 1$ (about 1.5 for 9 models,
 2.2 for 50).
 
+## Paper trading: the honest test
+
+A backtest, however careful, was run on data you had already seen. Paper trading follows the
+Trade Advisor's advice with pretend money **from the day you start**, so every decision is made
+on a forecast for days nobody had seen yet.
+
+* Start one from the Trade Advisor (*Start paper trading*, after *Optimise*); it keeps the
+  settings used (models, blend weights, method, costs, currency, holding period).
+* Each update marks the holdings to market at the newest close (cash earns the daily
+  risk-free rate) and, once `horizon_days` trading days have passed since the last decision,
+  asks the advisor again with the current value as the budget and trades to the new targets
+  with the same costs and whole shares as the Trade Advisor.
+* Every decision stores the predicted chance of profit and the 5/50/95% outlook; when the
+  next decision comes, the realised return is filled in. After a few periods the
+  **Paper Trading** page compares predictions with what happened, like the backtest's
+  calibration section.
+* With *follow newest*, a decision uses the newest retrain of the same config on the same
+  data, so retraining every night keeps the forecasts current.
+* Files: `data/paper/<name>/` holds `settings.json`, `state.json`, `ledger.jsonl` (trades)
+  and `decisions.jsonl`.
+
+### Running it every day
+
+`python -m stockml.daily --paper NAME [--update] [--retrain] [--force]` downloads new prices
+(Yahoo datasets), retrains into a new timestamped experiment, and steps the portfolio.
+Schedule it after the US close, e.g. with cron on weekdays at 23:30:
+
+```bash
+30 23 * * 1-5  cd /path/to/deeptrader && python -m stockml.daily --paper my_book --update --retrain >> data/paper/daily.log 2>&1
+```
+
+On Windows use the Task Scheduler with the same command. The computer has to be on at that
+time; a missed day is simply caught up on the next run (marking uses every new day in the data).
+
 ## References
 
 * Bailey, D. H. & López de Prado, M. (2014). The deflated Sharpe ratio: correcting for selection bias, backtest overfitting and non-normality. *Journal of Portfolio Management* 40(5).

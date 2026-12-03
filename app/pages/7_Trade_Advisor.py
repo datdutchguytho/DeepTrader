@@ -445,3 +445,26 @@ if st.checkbox("Show the efficient frontier (runs the optimiser 6 more times)"):
     else:
         show(charts.efficient_frontier(points, result["choices"],
                                        "volatility" if used.method == "deterministic" else "cvar_5"))
+
+# ------------------------------------------------------------- paper trading --
+st.divider()
+st.markdown("#### 📒 Paper-trade these settings")
+st.caption("Follow this advice with pretend money from today on: every new day of data is marked to market and "
+           "a decision is made every holding period, on the newest forecast only. It's an honest out-of-sample "
+           "record. See it on the **Paper Trading** page.")
+from stockml.portfolio import paper as paper_book  # noqa: E402
+
+c = st.columns([2, 1, 1])
+paper_name = c[0].text_input("Name", f"{'_'.join(used.models)[:30]}_{used.method[:4]}", key="paper_name")
+paper_money = c[1].number_input("Start with", 100.0, 1e9, float(used.budget or 10_000), step=1000.0,
+                                key="paper_money")
+with c[2]:
+    st.write("")
+    if st.button("Start paper trading", width="stretch", disabled=not paper_name.strip()):
+        try:
+            paper_book.create(paper_name.strip(), exp_dir, used, paper_money)
+            report = paper_book.step(paper_name.strip(), exp_dir)
+            st.session_state["paper_selected"] = paper_name.strip()
+            st.success(f"Started '{paper_name.strip()}': {report['decided']['verdict'] if report['decided'] else ''}")
+        except (FileExistsError, ValueError, RuntimeError) as error:
+            st.error(str(error))
