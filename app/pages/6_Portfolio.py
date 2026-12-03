@@ -104,7 +104,7 @@ with tab_new:
             if last_days:
                 args += ["--last-days", str(last_days)]
             jobs.launch(args, out / "run.log")
-            st.session_state["portfolio"] = name
+            st.session_state["selected_portfolio"] = name
             st.success(f"Backtest **{name}** started. Progress and results are on the **Results** tab.")
             time.sleep(1)
     st.caption("Daily rebalancing with 1000 stocks takes a few minutes (one optimisation per day); weekly "
@@ -132,7 +132,7 @@ with tab_results:
     if not portfolios:
         st.info("No portfolios yet: create one on the first tab.")
         st.stop()
-    current = st.session_state.get("portfolio")
+    current = st.session_state.get("selected_portfolio")
     name = st.selectbox("Portfolio", portfolios, index=portfolios.index(current) if current in portfolios else 0)
     out = exp_dir / "portfolios" / name
     progress_of(name)

@@ -32,6 +32,9 @@ from stockml.data.dataset import MarketData
 from stockml.models.base import Distribution, Predictor
 
 
+MIN_STD = 1e-3  # 0.1% a day: stale prices (no trades) would otherwise give a zero-width forecast
+
+
 def daily_returns(data: MarketData) -> np.ndarray:
     """Return of each stock from day t-1 to day t, shape (T, N); NaN where unknown."""
     close = feat.to_wide(data.prices)["close"].reindex(index=data.dates, columns=data.tickers)
@@ -62,11 +65,11 @@ class VolatilityModel(Predictor):
     nu: np.ndarray | float = np.inf
 
     def predict(self, data: MarketData, split: str) -> np.ndarray:
-        return -np.sqrt(self.var[data.splits[split]])  # calm stocks first
+        return -np.sqrt(np.maximum(self.var[data.splits[split]], MIN_STD ** 2))  # calm stocks first
 
     def predict_distribution(self, data: MarketData, split: str) -> Distribution:
         days = data.splits[split]
-        std = np.sqrt(self.var[days])
+        std = np.sqrt(np.maximum(self.var[days], MIN_STD ** 2))
         nu = np.broadcast_to(np.asarray(self.nu, dtype=float), std.shape)
         loc = np.broadcast_to(np.asarray(self.mean, dtype=float), std.shape)
         return Distribution(loc=loc.copy(), scale=t_scale(std, nu), df=nu.copy())
@@ -81,8 +84,10 @@ class EWMAVolatility(VolatilityModel):
     def fit(self, data: MarketData, logger) -> None:
         returns = daily_returns(data)
         train = data.splits["train"]
-        start = np.nanvar(returns[: train[-1] + 1], axis=0)
-        start = np.where(np.isfinite(start), start, np.nanmedian(start))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # stocks listed after the training period
+            start = np.nanvar(returns[: train[-1] + 1], axis=0)
+        start = np.where(np.isfinite(start) & (start > 0), start, np.nanmedian(start[start > 0]))
 
         var = np.empty_like(returns)
         previous = start
@@ -94,7 +99,7 @@ class EWMAVolatility(VolatilityModel):
         self.var = var
 
         # Tail thickness from the training period: returns divided by the forecast std.
-        z = data.label_raw[train] / np.sqrt(var[train])
+        z = data.label_raw[train] / np.sqrt(np.maximum(var[train], MIN_STD ** 2))
         self.nu = fit_student_df(np.where(data.mask[train], z, np.nan))
         logger.save_json("fitted.json", {"lambda": self.lam, "student_df": self.nu})
 
@@ -106,7 +111,12 @@ class GARCHModel(VolatilityModel):
         self.min_days = min_days
 
     def fit(self, data: MarketData, logger) -> None:
-        from arch import arch_model  # only needed here
+        try:
+            from arch import arch_model  # only needed here
+        except ImportError as error:
+            raise ImportError("GARCH needs the 'arch' package, new in version 0.2. Install it with "
+                              "`pip install -e .` (or `pip install arch`) in the project folder, then "
+                              "restart the dashboard.") from error
 
         returns = daily_returns(data)
         train = data.splits["train"]
