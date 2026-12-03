@@ -1,5 +1,7 @@
 # DeepTrader
 
+[![tests](https://github.com/datdutchguytho/DeepTrader/actions/workflows/tests.yml/badge.svg)](https://github.com/datdutchguytho/DeepTrader/actions/workflows/tests.yml)
+
 A readable Python lab for comparing machine-learning models that **rank stocks by
 their expected next-day return**: from simple rules and LightGBM to LSTMs and
 attention models that look across stocks (iTransformer, DTML, MASTER, and a

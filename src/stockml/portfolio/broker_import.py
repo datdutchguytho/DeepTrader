@@ -254,7 +254,7 @@ def openfigi(isins: list[str], universe: set[str], api_key: str | None = None) -
 
 def classify(tickers: list[str], universe: set[str]) -> dict[str, str]:
     """ticker -> 'in the dataset' / 'outside, prices saved' / 'outside, no prices yet'."""
-    from stockml.data.benchmarks import BENCHMARKS_DIR, _path
+    from stockml.data.benchmarks import _path
 
     out = {}
     for t in tickers:

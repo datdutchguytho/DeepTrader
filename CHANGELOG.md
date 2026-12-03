@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8 (2026-12-03)
+
+* **Continuous integration**: `.github/workflows/tests.yml` lints (pyflakes) and runs the
+  test suite on Python 3.11 and 3.13 on every push and pull request, with CPU-only PyTorch.
+  Badge in the README.
+* Missing dependencies found by a clean install: `scikit-learn` (peer groups) and
+  `openpyxl` (broker statement import). `pyflakes` added to the `dev` extra.
+
 ## 0.5.7 (2026-12-03)
 
 * **Tuning** (Models page → *Find good settings automatically*; `python -m stockml.tuning`):
