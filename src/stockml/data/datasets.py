@@ -219,25 +219,46 @@ def import_stooq(name: str, zip_path: str | Path, top: int = 1000, start: str = 
         _write_json(folder / "progress.json", {"state": "downloading", "done": 0, "total": total, "source": "stooq"})
 
         # Pass 1: median dollar volume in the selection window, per stock.
-        stats = {}
+        stats, tickers = {}, {}
+        removed = {"empty or unreadable": 0, "no prices in the first year (listed later or delisted)": 0,
+                   f"price below ${min_price:g}": 0, "same ticker in another folder": 0}
+        late = "no prices in the first year (listed later or delisted)"
         for i, member in enumerate(members, start=1):
             frame = _read_stooq_file(archive, member)
-            if not frame.empty:
+            if frame.empty:
+                removed["empty or unreadable"] += 1
+            else:
                 window = frame[frame["date"] >= start_date].head(selection_days)
                 # must trade from the start of the period (first bar within ~2 weeks of it)
-                if len(window) >= selection_days * 0.9 and window["date"].iloc[0] <= start_date + pd.Timedelta(days=14):
-                    price = window["close"].median()
-                    if price >= min_price:
-                        stats[member] = float((window["close"] * window["volume"]).median())
+                if len(window) < selection_days * 0.9 or window["date"].iloc[0] > start_date + pd.Timedelta(days=14):
+                    removed[late] += 1
+                elif window["close"].median() < min_price:
+                    removed[f"price below ${min_price:g}"] += 1
+                else:
+                    ticker = frame["ticker"].iloc[0]
+                    dollar_volume = float((window["close"] * window["volume"]).median())
+                    if ticker in tickers:   # keep the more traded file
+                        removed["same ticker in another folder"] += 1
+                        if dollar_volume <= stats[tickers[ticker]]:
+                            continue
+                        del stats[tickers[ticker]]
+                    tickers[ticker] = member
+                    stats[member] = dollar_volume
             if i % 250 == 0 or i == len(members):
                 _write_json(folder / "progress.json", {"state": "downloading", "done": i, "total": total})
                 print(f"  measured {i}/{len(members)} files, {len(stats)} candidates", flush=True)
 
+        print(f"Selection: {len(members)} files -> {len(stats)} candidates. Removed: "
+              + "; ".join(f"{reason}: {count}" for reason, count in removed.items() if count), flush=True)
         if not stats:
             _write_json(folder / "progress.json", {"state": "failed", "done": total, "total": total})
             raise RuntimeError(f"No stock has a full year of prices above ${min_price} starting at {start}. "
                                "Perhaps the data starts later: try a later start date. Folders in the zip: "
                                f"{sorted(stooq_categories(zip_path))}.")
+        if len(stats) < top:
+            print(f"Note: you asked for {top} stocks but only {len(stats)} qualify. Stooq's files only contain "
+                  f"companies that are still listed, and a stock must trade from {start} on. A later start "
+                  "date or a lower minimum price gives more stocks.", flush=True)
         chosen = sorted(stats, key=stats.get, reverse=True)[:top]
         print(f"Pass 2/2: reading the {len(chosen)} most traded stocks ...", flush=True)
 
@@ -266,8 +287,12 @@ def import_stooq(name: str, zip_path: str | Path, top: int = 1000, start: str = 
         print(f"Note: {len(jumps)} stocks have one-day moves above 60% (e.g. "
               + ", ".join(jumps.index[:8]) + "). These can be real (biotech news) or data errors.", flush=True)
 
+    lost = len(chosen) - prices["ticker"].nunique()
+    if lost:
+        print(f"Note: {lost} chosen stocks had no prices left between {start} and {end or 'the end'}.", flush=True)
     save_dataset(name, prices, "stooq", {
         "zip": str(zip_path), "categories": categories, "top": top, "min_price": min_price,
+        "candidates": len(stats), "removed": removed,
         "selection": f"median dollar volume over the first {selection_days} trading days from {start}",
         "big_moves": jumps.to_dict(),
     })

@@ -46,6 +46,15 @@ def dataset_list() -> None:
     # missing values (e.g. a failed download) as empty text; all text keeps Streamlit's table converter happy
     table[["tickers", "days"]] = table[["tickers", "days"]].astype("Int64")  # 150, not 150.0
     st.dataframe(table.astype(object).where(table.notna(), "").astype(str), hide_index=True, width="stretch")
+    for name in table[table["status"] == "ready"]["name"]:
+        meta = datasets._read_json(datasets.dataset_dir(name) / "meta.json")
+        if meta.get("source") == "stooq" and meta.get("top") and meta.get("n_tickers", 0) < meta["top"]:
+            reasons = ", ".join(f"{reason}: {count}" for reason, count in meta.get("removed", {}).items() if count)
+            st.caption(f"ℹ️ **{name}**: {meta['n_tickers']} of the {meta['top']} requested stocks. Only "
+                       f"{meta.get('candidates', '?')} stocks in the zip qualify"
+                       + (f" (removed: {reasons})" if reasons else "")
+                       + ". Stooq only has companies that are still listed, and each must trade from the start "
+                         "date on: a later start date or a lower minimum price gives more.")
     for name in table[table["status"] == "downloading"]["name"]:
         show_download_progress(name)
     for name in table[~table["status"].isin(["ready", "downloading"])]["name"]:
@@ -122,9 +131,10 @@ with tab_stooq:
                 end = c3.date_input("Until", date.today())
                 min_price = c4.number_input("Minimum price ($)", 0.0, 100.0, 5.0,
                                             help="Penny stocks behave differently and are hard to trade.")
-                name = st.text_input("Dataset name", f"us_top{top}")
+                name = st.text_input("Dataset name", "", placeholder="empty = us_top<number of stocks>")
                 submitted = st.form_submit_button("Import", type="primary")
             if submitted:
+                name = name.strip() or f"us_top{top}"
                 folder = datasets.dataset_dir(name)
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0, "total": 1,

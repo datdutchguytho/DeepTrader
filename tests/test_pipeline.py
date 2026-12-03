@@ -166,3 +166,31 @@ def test_stooq_import_picks_liquid_stocks(tmp_path, monkeypatch):
     prices, _ = datasets.load_dataset("s")
     # T2 trades most but is a penny stock, T3 is an ETF: the most traded real stock is T0
     assert prices["ticker"].unique().tolist() == ["T0"]
+
+
+def test_stooq_import_reports_why_stocks_are_missing(tmp_path, monkeypatch, capsys):
+    import json
+    import zipfile
+
+    import pandas as pd
+
+    from stockml.data import datasets
+
+    monkeypatch.setattr(datasets, "DATASETS_DIR", tmp_path / "datasets")
+    header = "<TICKER>,<PER>,<DATE>,<TIME>,<OPEN>,<HIGH>,<LOW>,<CLOSE>,<VOL>,<OPENINT>"
+    path = tmp_path / "d_us_txt.zip"
+    files = [("nyse stocks", "aaa", "2020-01-01", 1e6), ("nasdaq stocks", "aaa", "2020-01-01", 1e7),  # same ticker
+             ("nasdaq stocks", "bbb", "2020-01-01", 1e5), ("nyse stocks", "late", "2020-06-01", 1e9)]
+    with zipfile.ZipFile(path, "w") as archive:
+        for folder, ticker, first, volume in files:
+            rows = [f"{ticker.upper()}.US,D,{d:%Y%m%d},000000,10,10,10,{10 + k % 3},{volume},0"
+                    for k, d in enumerate(pd.bdate_range(first, "2021-06-30"))]
+            archive.writestr(f"data/daily/us/{folder}/1/{ticker}.us.txt", "\n".join([header, *rows]))
+    datasets.import_stooq("s", path, top=10, start="2020-01-01")
+    prices, meta = datasets.load_dataset("s")
+    assert sorted(prices["ticker"].unique()) == ["AAA", "BBB"]
+    assert not prices.duplicated(["date", "ticker"]).any()
+    assert prices.loc[prices["ticker"] == "AAA", "volume"].iloc[0] == 1e7   # the more traded file wins
+    saved = json.loads((tmp_path / "datasets" / "s" / "meta.json").read_text())
+    assert saved["candidates"] == 2 and saved["removed"]["same ticker in another folder"] == 1
+    assert "only 2 qualify" in capsys.readouterr().out

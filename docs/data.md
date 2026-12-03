@@ -48,6 +48,14 @@ selection uses no future information. Stocks that list later are not included, a
 Stooq mostly lacks delisted companies, so survivorship bias remains. One-day moves
 above 60% are reported in the import log: they can be real or unadjusted splits.
 
+**Fewer stocks than requested?** `top` is a maximum. A stock only qualifies if it has
+prices from the start date on (first bar within two weeks of it, 90% of the first
+year present), a median price above `min_price`, and is still in Stooq's file (Stooq
+drops most delisted companies). With an early start such as 2005, that can leave fewer
+than 1000. The import log and the *Your datasets* tab show how many files each rule
+removed; a later start date or a lower minimum price gives more stocks. A ticker found
+in two folders is counted once (the more traded file is kept).
+
 With ~1000 stocks on a laptop CPU (measured per batch of 8 days, forward + backward):
 GRU ≈ 1.2 s, LSTM ≈ 2 s, DTML ≈ 1.4 s, cross_attention ≈ 2 s, iTransformer ≈ 3 s.
 MASTER needs about 10 GB at batch size 8, so use `batch_size: 2` for it. LightGBM needs
