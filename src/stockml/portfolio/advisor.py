@@ -107,24 +107,36 @@ def _split_of(exp_dir: Path, model: str, date) -> str:
     return str(found.iloc[0]) if len(found) else "test"
 
 
+MIN_LAG_DAYS = 60   # a lag of the IC is only measured on at least this many validation days
+
+
 def ic_by_horizon(exp_dir: Path, models: list[str], horizon: int, close: pd.DataFrame) -> np.ndarray:
     """Rank IC of the validation signal with the return k days later, k = 0 .. horizon-1.
 
     k = 0 is the usual next-day IC. A 1-day signal usually decays fast, so holding for
-    h days earns the *sum* of these, not h times the first.
+    h days earns the *sum* of these, not h times the first. Lag k is measured on the
+    validation days that have k more validation days after them, so a long horizon is
+    measured on few days (and is noisy).
     """
     signal = blended_signal(exp_dir, models, "valid")
-    next_return = close.pct_change(fill_method=None).shift(-1)
+    # Only returns that are known by the end of validation: no peeking into the test period.
+    next_return = close.pct_change(fill_method=None).shift(-1).loc[: signal.index.max()]
     ranked_signal = signal.rank(axis=1)
     out = []
     for k in range(horizon):
         future = next_return.shift(-k).reindex(index=signal.index, columns=signal.columns).rank(axis=1)
-        out.append(_mean_row_corr(ranked_signal.to_numpy(), future.to_numpy()))
+        days = int(future.notna().any(axis=1).sum())
+        # too few validation days to measure this lag: count it as no skill (0) rather than noise
+        out.append(_mean_row_corr(ranked_signal.to_numpy(), future.to_numpy()) if days >= MIN_LAG_DAYS else 0.0)
     return np.nan_to_num(np.array(out))
 
 
 def _mean_row_corr(a: np.ndarray, b: np.ndarray) -> float:
     ok = np.isfinite(a) & np.isfinite(b)
+    keep = ok.sum(axis=1) > 5
+    if not keep.any():
+        return 0.0
+    a, b, ok = a[keep], b[keep], ok[keep]
     a, b = np.where(ok, a, np.nan), np.where(ok, b, np.nan)
     a = a - np.nanmean(a, axis=1, keepdims=True)
     b = b - np.nanmean(b, axis=1, keepdims=True)

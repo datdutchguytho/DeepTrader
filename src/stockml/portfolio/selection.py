@@ -60,7 +60,7 @@ class Validation:
         columns = sorted(set().union(*(z.columns for z in self.z.values())))
         self.z = {m: z.reindex(index=index, columns=columns) for m, z in self.z.items()}
         close = prices_wide(Path(exp_dir))
-        next_return = close.pct_change(fill_method=None).shift(-1)
+        next_return = close.pct_change(fill_method=None).shift(-1).loc[: max(index)]  # no test returns
         self.future = [next_return.shift(-k).reindex(index=index, columns=columns).rank(axis=1).to_numpy()
                        for k in range(self.horizon)]
 

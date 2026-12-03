@@ -2,6 +2,9 @@
 
 ## 0.3.0 (2026-12-03)
 
+* Fix: the IC over the holding period (and the automatic selection) used returns after the
+  end of the validation period, i.e. from the test period, for the last `horizon` days.
+  Lags measured on fewer than 60 validation days now count as 0.
 * **Automatic blend selection** on the validation period (`auto_select`): drop models
   without significant next-day IC (t ≥ 2) or whose signal reverses over the holding
   period, then add models one by one only while they improve the blend. Strategy Backtest
