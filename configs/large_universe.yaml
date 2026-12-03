@@ -1,0 +1,38 @@
+# LARGE UNIVERSE: the ~1000 most traded US stocks (Stooq), a handful of models that scale.
+# Needs the dataset "us_top1000": Data page -> Import Stooq zip (1000 stocks, from 2005).
+# Splits: train 2005-2016, validate 2017-2019, test 2020 onwards.
+# Time on a laptop CPU: baselines and LightGBM minutes, each network 1-3 hours (faster on
+# an Apple GPU with device: mps, or CUDA). Start with the first five models; add
+# cross_attention once those look sensible.
+name: large_universe
+
+data:
+  source: dataset
+  dataset: us_top1000
+  lookback: 20
+  train_end: "2016-12-31"
+  valid_end: "2019-12-31"
+  embargo_days: 1
+
+train:
+  epochs: 20
+  batch_size: 8          # trading days per step; each day has ~1000 stocks
+  lr: 0.0005
+  weight_decay: 0.0001
+  patience: 4
+  loss: mse
+  device: auto
+
+backtest:
+  top_frac: 0.1          # long the top 100, short the bottom 100
+  cost_bps: 10           # smaller stocks cost more to trade than mega-caps
+  n_quantiles: 10
+
+models:
+  random: {}
+  reversal: {}
+  momentum: {}
+  lightgbm: {}
+  gru: {hidden_size: 32, dropout: 0.2}
+  cross_attention: {hidden_size: 32, dropout: 0.2}
+  # master needs ~10 GB at batch_size 8 with 1000 stocks; use batch_size 2 if you add it

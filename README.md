@@ -22,7 +22,8 @@ streamlit run app/Home.py
 The dashboard is a workflow:
 
 1. **Data**: download prices from Yahoo Finance (e.g. the 50-stock preset since 2010,
-   about a minute), upload your own CSV, or generate a synthetic market with a planted
+   about a minute), import the ~1000 most traded US stocks from Stooq's free bulk zip
+   (`d_us_txt.zip`), upload your own CSV, or generate a synthetic market with a planted
    lead-lag effect. Datasets are saved under `data/datasets/` and reused, so the
    download happens once.
 2. **Train**: start from a config file (each one explains itself), pick a dataset and

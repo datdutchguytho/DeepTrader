@@ -141,3 +141,28 @@ def test_shipped_configs_load():
     from stockml.config import load_config
     for path in Path("configs").glob("*.yaml"):
         load_config(path)
+
+
+def test_stooq_import_picks_liquid_stocks(tmp_path, monkeypatch):
+    import zipfile
+
+    import numpy as np
+    import pandas as pd
+
+    from stockml.data import datasets
+
+    monkeypatch.setattr(datasets, "DATASETS_DIR", tmp_path / "datasets")
+    dates = pd.bdate_range("2020-01-01", periods=300)
+    header = "<TICKER>,<PER>,<DATE>,<TIME>,<OPEN>,<HIGH>,<LOW>,<CLOSE>,<VOL>,<OPENINT>"
+    path = tmp_path / "d_us_txt.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for i, (folder, price, volume) in enumerate([("nyse stocks", 50, 1e6), ("nasdaq stocks", 20, 1e5),
+                                                      ("nasdaq stocks", 1, 1e9), ("nasdaq etfs", 100, 1e9)]):
+            rows = [f"T{i}.US,D,{d:%Y%m%d},000000,{price},{price},{price},{price * (1 + 0.01 * np.sin(k))},{volume},0"
+                    for k, d in enumerate(dates)]
+            archive.writestr(f"data/daily/us/{folder}/1/t{i}.us.txt", "\n".join([header, *rows]))
+    assert datasets.stooq_categories(path) == {"nasdaq etfs": 1, "nasdaq stocks": 2, "nyse stocks": 1}
+    datasets.import_stooq("s", path, top=1, start="2020-01-01")
+    prices, _ = datasets.load_dataset("s")
+    # T2 trades most but is a penny stock, T3 is an ETF: the most traded real stock is T0
+    assert prices["ticker"].unique().tolist() == ["T0"]

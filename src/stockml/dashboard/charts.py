@@ -289,9 +289,11 @@ def attention_heatmap(matrix: np.ndarray, tickers: list[str], title: str,
     ))
     if truth:  # mark the planted leader -> follower links of the synthetic market
         xs, ys = [], []
+        shown = set(tickers)  # only links between stocks that are in the heatmap
         for leader, followers in truth.items():
-            xs += [leader] * len(followers)
-            ys += followers
+            visible = [f for f in followers if f in shown] if leader in shown else []
+            xs += [leader] * len(visible)
+            ys += visible
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name="true leader → follower link",
                                  marker=dict(symbol="circle-open", size=10, color=SERIES[1],
                                              line=dict(width=2))))

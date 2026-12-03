@@ -11,6 +11,7 @@ Create datasets on the dashboard's Data page, or from the command line::
 
     python -m stockml.data.datasets download --name us50 --universe us_large_cap_50 --start 2010-01-01
     python -m stockml.data.datasets download --name faang --tickers META AAPL AMZN NFLX GOOGL
+    python -m stockml.data.datasets stooq --name us_top1000 --zip ~/Downloads/d_us_txt.zip --top 1000
     python -m stockml.data.datasets synthetic --name synth_strong --lead-strength 0.6
     python -m stockml.data.datasets list
 """
@@ -18,9 +19,11 @@ Create datasets on the dashboard's Data page, or from the command line::
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import time
+import zipfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -55,7 +58,7 @@ def list_datasets() -> pd.DataFrame:
             rows.append({
                 "name": folder.name,
                 "status": state,
-                "source": meta.get("source", "yahoo" if progress else "?"),
+                "source": meta.get("source", progress.get("source", "?")),
                 "tickers": meta.get("n_tickers"),
                 "start": meta.get("start"),
                 "end": meta.get("end"),
@@ -109,7 +112,8 @@ def download_yahoo(name: str, tickers: list[str], start: str, end: str | None = 
     folder = dataset_dir(name)
     folder.mkdir(parents=True, exist_ok=True)
     frames, failed = [], []
-    _write_json(folder / "progress.json", {"state": "downloading", "done": 0, "total": len(tickers)})
+    _write_json(folder / "progress.json", {"state": "downloading", "done": 0, "total": len(tickers),
+                                           "source": "yahoo"})
     print(f"Downloading {len(tickers)} tickers from Yahoo Finance, {start} -> {end or 'today'}", flush=True)
 
     for i in range(0, len(tickers), chunk_size):
@@ -142,6 +146,134 @@ def download_yahoo(name: str, tickers: list[str], start: str, end: str | None = 
     _write_json(folder / "progress.json", {"state": "ready", "done": len(tickers), "total": len(tickers)})
     print(f"Saved dataset '{name}': {prices['ticker'].nunique()} tickers, {prices['date'].nunique()} days"
           + (f". No data for: {', '.join(failed)}" if failed else ""), flush=True)
+    return folder
+
+
+# ------------------------------------------------------------------ Stooq --
+# Stooq's free bulk files (stooq.com/db/h/, e.g. d_us_txt.zip) contain one text file per
+# instrument, e.g. "data/daily/us/nasdaq stocks/1/aapl.us.txt", with the columns
+#   <TICKER>,<PER>,<DATE>,<TIME>,<OPEN>,<HIGH>,<LOW>,<CLOSE>,<VOL>,<OPENINT>
+# and dates written as 20240131.
+
+STOOQ_STOCK_FOLDERS = ["nasdaq stocks", "nyse stocks", "nysemkt stocks"]
+
+
+def stooq_categories(zip_path: str | Path) -> dict[str, int]:
+    """Folder name (e.g. 'nyse stocks', 'nasdaq etfs') -> number of files in the zip."""
+    counts: dict[str, int] = {}
+    with zipfile.ZipFile(Path(zip_path).expanduser()) as archive:
+        for name in archive.namelist():
+            if name.endswith(".txt"):
+                category = _stooq_category(name)
+                counts[category] = counts.get(category, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _stooq_category(path: str) -> str:
+    """'data/daily/us/nasdaq stocks/1/aapl.us.txt' -> 'nasdaq stocks' (numbered sub-folders skipped)."""
+    folders = [part for part in path.split("/")[:-1] if not part.isdigit()]
+    return folders[-1] if folders else ""
+
+
+def _read_stooq_file(archive: zipfile.ZipFile, member: str) -> pd.DataFrame:
+    raw = archive.read(member)
+    if not raw.strip():
+        return pd.DataFrame()
+    frame = pd.read_csv(io.BytesIO(raw))
+    frame.columns = [c.strip("<>").lower() for c in frame.columns]
+    if not {"date", "open", "high", "low", "close"} <= set(frame.columns):
+        return pd.DataFrame()
+    ticker = Path(member).stem.upper().removesuffix(".US")  # aapl.us -> AAPL
+    return pd.DataFrame({
+        "date": pd.to_datetime(frame["date"].astype(str), format="%Y%m%d", errors="coerce"),
+        "ticker": ticker,
+        "open": frame["open"], "high": frame["high"], "low": frame["low"], "close": frame["close"],
+        "volume": frame["vol"] if "vol" in frame else 0.0,
+    }).dropna(subset=["date"])
+
+
+def import_stooq(name: str, zip_path: str | Path, top: int = 1000, start: str = "2005-01-01",
+                 end: str | None = None, categories: list[str] | None = None,
+                 min_price: float = 5.0, selection_days: int = 252) -> Path:
+    """Build a dataset of the ``top`` most traded stocks from a Stooq bulk zip.
+
+    Stocks are chosen by their median daily dollar volume (close x volume) over the first
+    ``selection_days`` trading days after ``start``, among those trading above ``min_price``.
+    Using only that first year avoids choosing stocks with knowledge of the future
+    (e.g. "the companies that became big"). Stocks listed later are therefore not included.
+
+    Two passes over the zip keep memory low: the first only measures each stock,
+    the second reads the chosen ones.
+    """
+    zip_path = Path(zip_path).expanduser()
+    folder = dataset_dir(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    categories = categories or STOOQ_STOCK_FOLDERS
+    start_date = pd.Timestamp(start)
+    end_date = pd.Timestamp(end) if end else None
+
+    with zipfile.ZipFile(zip_path) as archive:
+        members = [m for m in archive.namelist() if m.endswith(".txt") and _stooq_category(m) in categories]
+        total = 2 * len(members)
+        print(f"{len(members)} files in {', '.join(categories)}. Pass 1/2: measuring liquidity ...", flush=True)
+        _write_json(folder / "progress.json", {"state": "downloading", "done": 0, "total": total, "source": "stooq"})
+
+        # Pass 1: median dollar volume in the selection window, per stock.
+        stats = {}
+        for i, member in enumerate(members, start=1):
+            frame = _read_stooq_file(archive, member)
+            if not frame.empty:
+                window = frame[frame["date"] >= start_date].head(selection_days)
+                # must trade from the start of the period (first bar within ~2 weeks of it)
+                if len(window) >= selection_days * 0.9 and window["date"].iloc[0] <= start_date + pd.Timedelta(days=14):
+                    price = window["close"].median()
+                    if price >= min_price:
+                        stats[member] = float((window["close"] * window["volume"]).median())
+            if i % 250 == 0 or i == len(members):
+                _write_json(folder / "progress.json", {"state": "downloading", "done": i, "total": total})
+                print(f"  measured {i}/{len(members)} files, {len(stats)} candidates", flush=True)
+
+        if not stats:
+            _write_json(folder / "progress.json", {"state": "failed", "done": total, "total": total})
+            raise RuntimeError(f"No stock has a full year of prices above ${min_price} starting at {start}. "
+                               "Perhaps the data starts later: try a later start date. Folders in the zip: "
+                               f"{sorted(stooq_categories(zip_path))}.")
+        chosen = sorted(stats, key=stats.get, reverse=True)[:top]
+        print(f"Pass 2/2: reading the {len(chosen)} most traded stocks ...", flush=True)
+
+        # Pass 2: read the chosen stocks.
+        frames = []
+        for i, member in enumerate(chosen, start=1):
+            frame = _read_stooq_file(archive, member)
+            frame = frame[frame["date"] >= start_date]
+            if end_date is not None:
+                frame = frame[frame["date"] <= end_date]
+            frames.append(frame)
+            if i % 100 == 0 or i == len(chosen):
+                done = len(members) + round(i / len(chosen) * len(members))
+                _write_json(folder / "progress.json", {"state": "downloading", "done": done, "total": total})
+                print(f"  read {i}/{len(chosen)}", flush=True)
+
+    prices = pd.concat(frames, ignore_index=True)
+    # Keep trading days only: drop dates on which fewer than half of the stocks have a bar.
+    counts = prices.groupby("date")["ticker"].transform("size")
+    prices = prices[counts >= 0.5 * prices.groupby("date")["ticker"].size().median()]
+
+    # Sanity check: huge one-day moves usually mean a split that was not adjusted, or bad data.
+    returns = prices.sort_values("date").groupby("ticker")["close"].pct_change()
+    jumps = prices.loc[returns.abs() > 0.6, "ticker"].value_counts()
+    if len(jumps):
+        print(f"Note: {len(jumps)} stocks have one-day moves above 60% (e.g. "
+              + ", ".join(jumps.index[:8]) + "). These can be real (biotech news) or data errors.", flush=True)
+
+    save_dataset(name, prices, "stooq", {
+        "zip": str(zip_path), "categories": categories, "top": top, "min_price": min_price,
+        "selection": f"median dollar volume over the first {selection_days} trading days from {start}",
+        "big_moves": jumps.to_dict(),
+    })
+    _write_json(folder / "progress.json", {"state": "ready", "done": total, "total": total})
+    print(f"Saved dataset '{name}': {prices['ticker'].nunique()} stocks, {prices['date'].nunique()} days, "
+          f"{prices['date'].min().date()} -> {prices['date'].max().date()}", flush=True)
     return folder
 
 
@@ -185,6 +317,16 @@ def main() -> None:
     download.add_argument("--start", default="2010-01-01")
     download.add_argument("--end", default=None)
 
+    stooq = commands.add_parser("stooq", help="import the most traded stocks from a Stooq bulk zip")
+    stooq.add_argument("--name", required=True)
+    stooq.add_argument("--zip", required=True, help="path to e.g. d_us_txt.zip")
+    stooq.add_argument("--top", type=int, default=1000, help="number of stocks (most traded first)")
+    stooq.add_argument("--start", default="2005-01-01")
+    stooq.add_argument("--end", default=None)
+    stooq.add_argument("--categories", nargs="*", default=STOOQ_STOCK_FOLDERS,
+                       help="zip folders to use, e.g. 'nyse stocks' 'nasdaq stocks'")
+    stooq.add_argument("--min-price", type=float, default=5.0)
+
     synthetic = commands.add_parser("synthetic", help="generate a synthetic market")
     synthetic.add_argument("--name", required=True)
     for spec_name, default in asdict(SyntheticConfig()).items():
@@ -196,6 +338,8 @@ def main() -> None:
     if args.command == "download":
         tickers = args.tickers or get_universe(args.universe or "us_large_cap_50")
         download_yahoo(args.name, tickers, args.start, args.end)
+    elif args.command == "stooq":
+        import_stooq(args.name, args.zip, args.top, args.start, args.end, args.categories, args.min_price)
     elif args.command == "synthetic":
         values = {k: getattr(args, k) for k in asdict(SyntheticConfig())}
         generate_synthetic(args.name, SyntheticConfig(**values))

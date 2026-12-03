@@ -88,6 +88,9 @@ with left:
     show(charts.score_scatter(predictions, model))
 with right:
     stock_ic = frame(exp_dir / model / f"{split}_stock_ic.parquet")["ic"].sort_values()
+    if len(stock_ic) > 60:  # with many stocks: the 30 worst and 30 best
+        st.caption(f"Showing the 30 lowest and 30 highest of {len(stock_ic)} stocks.")
+        stock_ic = pd.concat([stock_ic.head(30), stock_ic.tail(30)])
     show(charts.bar(stock_ic, f"{model}: correlation of score and return per stock (noisy)",
                     x_title="IC over time", horizontal=True, signed=True))
 

@@ -22,7 +22,7 @@ find *nothing* beyond the reversal effect: that is a good test for leakage bugs.
 | Source | Cost | Coverage | Bias-free? | How to use here |
 |---|---|---|---|---|
 | **Yahoo Finance** via `yfinance` | free | global daily OHLCV, adjusted | ❌ survivorship (only today's tickers) | `configs/us_stocks.yaml` |
-| **Stooq** | free | daily bars, many markets, bulk downloads | ❌ | export to CSV → upload it on the Data page |
+| **Stooq** bulk zip (`d_us_txt.zip`) | free | thousands of US stocks & ETFs, offline | ❌ mostly listed stocks | Data page → *Import Stooq zip*, `configs/large_universe.yaml` |
 | **Qlib China A-share data** (CSI300/CSI500, Alpha158/Alpha360) | free | 2008–2020 daily | ✅ index membership handled | the dataset MASTER, HIST and Qlib's benchmark use. Best for comparing with published numbers |
 | **Tiingo / Polygon / EODHD / Alpha Vantage** | free tier – paid | US & global, includes delisted tickers on paid plans | ✅ with delisted | CSV → `source: csv` |
 | **CRSP via WRDS** | institutional | full US history incl. delistings | ✅ | the academic standard (Gu, Kelly & Xiu use it) |
@@ -32,9 +32,26 @@ find *nothing* beyond the reversal effect: that is a good test for leakage bugs.
 1. **Synthetic**: check that everything works and the attention models find the planted links.
 2. **Yahoo, `us_large_cap_50` or `dow_30`**: real noise, quick to download. Compare
    models *against each other*, and expect absolute returns to be inflated by survivorship.
-3. **Qlib CSI300** (`python scripts/get_data.py qlib_data --region cn` in the Qlib repo):
+3. **Stooq, the ~1000 most traded US stocks** (`configs/large_universe.yaml`): many more
+   stocks per day make the rank IC far less noisy, and smaller stocks are where daily
+   effects such as reversal are strongest. See "Large universes" below.
+4. **Qlib CSI300** (`python scripts/get_data.py qlib_data --region cn` in the Qlib repo):
    compare against published numbers (see `models/pretrained.md` for reference values).
-4. **Survivorship-free US data** before believing any absolute performance number.
+5. **Survivorship-free US data** before believing any absolute performance number.
+
+### Large universes (Stooq)
+
+The importer reads the zip in two passes (low memory) and keeps the `top` stocks by
+**median daily dollar volume over the first year** of the chosen period, among stocks
+trading above `min_price` ($5). Measuring liquidity only in that first year means the
+selection uses no future information. Stocks that list later are not included, and
+Stooq mostly lacks delisted companies, so survivorship bias remains. One-day moves
+above 60% are reported in the import log: they can be real or unadjusted splits.
+
+With ~1000 stocks on a laptop CPU (measured per batch of 8 days, forward + backward):
+GRU ≈ 1.2 s, LSTM ≈ 2 s, DTML ≈ 1.4 s, cross_attention ≈ 2 s, iTransformer ≈ 3 s.
+MASTER needs about 10 GB at batch size 8, so use `batch_size: 2` for it. LightGBM needs
+about 2 GB. The dashboard shows the 60 most traded / most attended stocks in its heatmaps.
 
 ### CSV format
 

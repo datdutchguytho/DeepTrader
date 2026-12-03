@@ -35,8 +35,15 @@ if "stock_attention" in insights:
     attention = insights["stock_attention"]
     st.header("Attention between stocks")
     show_truth = bool(truth) and st.checkbox("Mark the planted lead-lag links (synthetic data)", value=True)
-    show(charts.attention_heatmap(attention, tickers, f"{model}: row = target stock, column = stock it looks at",
-                                  truth if show_truth else None))
+    if len(tickers) > 60:  # 1000 x 1000 is unreadable: keep the 60 stocks that receive the most attention
+        keep = np.sort(np.argsort(attention.sum(axis=0))[-60:])
+        st.caption(f"Showing the 60 stocks that receive the most attention (of {len(tickers)}).")
+        show(charts.attention_heatmap(attention[np.ix_(keep, keep)], [tickers[i] for i in keep],
+                                      f"{model}: row = target stock, column = stock it looks at",
+                                      truth if show_truth else None))
+    else:
+        show(charts.attention_heatmap(attention, tickers, f"{model}: row = target stock, column = stock it looks at",
+                                      truth if show_truth else None))
     uniform = 1 / len(tickers)
     st.caption(f"With no preference every weight would be {uniform:.3f}. Bright columns are stocks that many "
                "others look at. On real data, check whether those links make economic sense "

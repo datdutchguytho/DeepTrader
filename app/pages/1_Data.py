@@ -8,6 +8,7 @@ import json
 import time
 from dataclasses import fields
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -28,8 +29,9 @@ page_setup("Data", "🗂️", "Step 1 of 3: create a dataset once, then train on
 # Downloads made with earlier versions (data/cache/) become datasets automatically.
 datasets.import_old_downloads()
 
-tab_list, tab_download, tab_upload, tab_synthetic, tab_explore = st.tabs(
-    ["📋 Your datasets", "⬇️ Download from Yahoo", "📤 Upload CSV", "🧪 Generate synthetic", "🔍 Explore a dataset"]
+tab_list, tab_stooq, tab_download, tab_upload, tab_synthetic, tab_explore = st.tabs(
+    ["📋 Your datasets", "📦 Import Stooq zip", "⬇️ Download from Yahoo", "📤 Upload CSV", "🧪 Generate synthetic",
+     "🔍 Explore a dataset"]
 )
 
 
@@ -42,12 +44,13 @@ def dataset_list() -> None:
                 "using the tabs above.")
         return
     # missing values (e.g. a failed download) as empty text; all text keeps Streamlit's table converter happy
+    table[["tickers", "days"]] = table[["tickers", "days"]].astype("Int64")  # 150, not 150.0
     st.dataframe(table.astype(object).where(table.notna(), "").astype(str), hide_index=True, width="stretch")
     for name in table[table["status"] == "downloading"]["name"]:
         show_download_progress(name)
     for name in table[~table["status"].isin(["ready", "downloading"])]["name"]:
         folder = datasets.dataset_dir(name)
-        with st.expander(f"❌ {name}: download failed — log"):
+        with st.expander(f"❌ {name}: failed — log"):
             st.code(jobs.tail(folder / "download.log", 15) or "(no log)", language=None)
             st.caption("No data usually means no internet connection, a typo in a ticker, or Yahoo "
                        "temporarily blocking requests (try again in a few minutes).")
@@ -62,7 +65,7 @@ def show_download_progress(name: str) -> None:
     job = datasets._read_json(folder / "job.json")
     alive = jobs.is_alive(job.get("pid"))
     done, total = progress.get("done", 0), max(progress.get("total", 1), 1)
-    st.progress(done / total, text=f"Downloading **{name}**: {done}/{total} tickers"
+    st.progress(done / total, text=f"Building **{name}**: {done}/{total}"
                 + ("" if alive else " — the download process stopped; see the log below"))
     st.code(jobs.tail(folder / "download.log", 12) or "starting ...", language=None)
 
@@ -78,6 +81,62 @@ with tab_list:
             if st.button("Delete permanently", key="delete_any"):
                 datasets.delete_dataset(doomed)
                 st.rerun()
+
+
+# ----------------------------------------------------------------- stooq --
+@st.cache_data(show_spinner="Reading the zip's folder list ...")
+def zip_categories(path: str, mtime: float) -> dict[str, int]:
+    return datasets.stooq_categories(path)
+
+
+with tab_stooq:
+    st.markdown("Stooq's free bulk files (stooq.com → *Historical data* → *Database*, e.g. `d_us_txt.zip`) hold "
+                "daily prices for thousands of US stocks and ETFs. This picks the **most traded stocks**: "
+                "ranked by median daily dollar volume over the first year of the period you choose, among "
+                "stocks above a minimum price. Using only that first year avoids picking stocks with hindsight. "
+                "Takes a few minutes; it runs in the background.")
+    zip_path = st.text_input("Path to the zip on this computer", "~/Downloads/d_us_txt.zip",
+                             help="The dashboard runs on your computer, so it can read the file where it is. "
+                                  "No upload needed (the zip is too big for the browser anyway).")
+    resolved = Path(zip_path).expanduser()
+    if not resolved.is_file():
+        st.warning(f"No file at `{resolved}`.")
+    else:
+        try:
+            found = zip_categories(str(resolved), resolved.stat().st_mtime)
+        except Exception as error:
+            st.error(f"Could not read the zip: {error}")
+            found = {}
+        if found:
+            st.caption("Folders in the zip: " + ", ".join(f"{k} ({v})" for k, v in found.items()))
+            with st.form("stooq"):
+                stock_folders = [c for c in found if c in datasets.STOOQ_STOCK_FOLDERS] or list(found)[:1]
+                chosen_folders = st.multiselect("Folders", list(found), default=stock_folders,
+                                                help="'stocks' folders hold companies; 'etfs' hold funds. "
+                                                     "Mixing them is usually not what you want.")
+                c1, c2, c3, c4 = st.columns(4)
+                top = c1.number_input("Number of stocks", 10, 5000, 1000, step=100,
+                                      help="Memory and training time grow with this. 1000 works on a laptop "
+                                           "for LightGBM, GRU and cross_attention; MASTER needs batch size 2.")
+                start = c2.date_input("From", date(2005, 1, 1), min_value=date(1970, 1, 1))
+                end = c3.date_input("Until", date.today())
+                min_price = c4.number_input("Minimum price ($)", 0.0, 100.0, 5.0,
+                                            help="Penny stocks behave differently and are hard to trade.")
+                name = st.text_input("Dataset name", f"us_top{top}")
+                submitted = st.form_submit_button("Import", type="primary")
+            if submitted:
+                folder = datasets.dataset_dir(name)
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0, "total": 1,
+                                                                          "source": "stooq"}))
+                pid = jobs.launch(["-m", "stockml.data.datasets", "stooq", "--name", name, "--zip", str(resolved),
+                                   "--top", str(top), "--start", str(start), "--end", str(end),
+                                   "--min-price", str(min_price), "--categories", *chosen_folders],
+                                  folder / "download.log")
+                (folder / "job.json").write_text(json.dumps({"pid": pid}))
+                st.success(f"Import of **{name}** started. Progress is shown on the **Your datasets** tab.")
+    st.caption("From a terminal: `python -m stockml.data.datasets stooq --name us_top1000 "
+               "--zip ~/Downloads/d_us_txt.zip --top 1000 --start 2005-01-01`")
 
 
 # -------------------------------------------------------------- download --
@@ -111,7 +170,7 @@ with tab_download:
         else:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0,
-                                                              "total": len(tickers)}))
+                                                              "total": len(tickers), "source": "yahoo"}))
             pid = jobs.launch(["-m", "stockml.data.datasets", "download", "--name", name,
                                "--start", str(start), "--end", str(end), "--tickers", *tickers],
                               folder / "download.log")
@@ -211,8 +270,15 @@ with tab_explore:
         if chosen:
             show(charts.normalised_prices(close, chosen))
 
+        # Heatmaps with 1000 x 1000 cells are unreadable and slow: use the most traded stocks.
+        MAX_HEATMAP = 60
+        if len(tickers) > MAX_HEATMAP:
+            liquid = (close * wide["volume"]).median().nlargest(MAX_HEATMAP).index
+            st.caption(f"The heatmaps below use the {MAX_HEATMAP} most traded of the {len(tickers)} stocks.")
+        else:
+            liquid = close.columns
         order = st.radio("Order stocks in heatmaps", ["clustered", "alphabetical"], horizontal=True)
-        corr = returns.corr()
+        corr = returns[liquid].corr()
         if order == "clustered":
             from scipy.cluster.hierarchy import leaves_list, linkage
             leaves = leaves_list(linkage(np.nan_to_num(corr.values), "average"))
@@ -222,7 +288,7 @@ with tab_explore:
         # Lead-lag: does stock A's return yesterday correlate with stock B's return today?
         # Remove the market first so the matrix is not dominated by the common factor.
         excess = returns.sub(returns.mean(axis=1), axis=0)
-        yesterday = excess.shift(1)
+        yesterday = excess[liquid].shift(1)
         lead_lag = pd.DataFrame(
             {follower: yesterday.corrwith(excess[follower]) for follower in corr.index}, index=corr.index
         ).loc[corr.index, corr.index]
@@ -251,12 +317,12 @@ with tab_explore:
             show(charts.bar(pd.Series(table_ic).sort_values(), "Each feature on its own: average daily rank IC "
                             "with next-day return", x_title="rank IC", horizontal=True, signed=True))
 
-        availability = close.notna().astype(int).resample("ME").mean()
+        availability = close[liquid].notna().astype(int).resample("ME").mean()
         show(charts.go.Figure(charts.go.Heatmap(
             z=availability.T.values, x=availability.index, y=availability.columns,
             colorscale=[[0, "#efefef"], [1, charts.SERIES[0]]], showscale=False,
             hovertemplate="%{y} %{x|%b %Y}: %{z:.0%} of days<extra></extra>",
-        )).update_layout(title="Data availability per month (grey = missing)", height=max(300, 14 * len(tickers))))
+        )).update_layout(title="Data availability per month (grey = missing)", height=max(300, 14 * len(liquid))))
 
         with st.expander("Features the models receive"):
             st.table(pd.DataFrame({"description": {**feat.STOCK_FEATURES, **feat.MARKET_FEATURES}}))

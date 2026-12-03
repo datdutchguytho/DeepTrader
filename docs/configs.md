@@ -19,6 +19,7 @@ result can be reproduced.
 | `quick_test.yaml` | small synthetic market, generated on the fly | 4 baselines, LightGBM, a small GRU, 3 epochs | check the installation (under a minute) |
 | `synthetic.yaml` | synthetic market with 4 planted leader stocks | all 12 | see which models find a known cross-stock pattern (~5 min on CPU) |
 | `us_stocks.yaml` | saved dataset `us_large_cap_50` (download it on the Data page) | all 12, smaller networks | the real test: train 2010–2019, validate 2020–21, test 2022+ |
+| `large_universe.yaml` | dataset `us_top1000` (import the Stooq zip on the Data page) | baselines, LightGBM, GRU, cross_attention | the scaled-up test: ~1000 stocks, train 2005–2016, test 2020+ (hours on CPU) |
 | `csv_example.yaml` | your own CSV file | a selection | template for your own data (uploading the CSV on the Data page is easier) |
 
 ## Structure
