@@ -41,6 +41,8 @@ def make_synthetic_market(cfg: SyntheticConfig) -> tuple[pd.DataFrame, dict]:
     sector_factor = 0.006 * rng.standard_normal((t, cfg.n_sectors))
     beta = rng.uniform(0.7, 1.3, n)
     idio = 0.012 * rng.standard_normal((t, n))
+    if cfg.idio_vol_spread or cfg.idio_garch or cfg.tail_df:
+        idio = _realistic_idiosyncratic(cfg, t, n)
 
     # The first stock of each sector (up to n_leaders) is that sector's leader.
     leaders = {}
@@ -82,5 +84,34 @@ def make_synthetic_market(cfg: SyntheticConfig) -> tuple[pd.DataFrame, dict]:
         "sector": {tickers[i]: int(sector[i]) for i in range(n)},
         "lead_strength": cfg.lead_strength,
         "reversal_strength": cfg.reversal_strength,
+        "idio_vol_spread": cfg.idio_vol_spread, "idio_garch": cfg.idio_garch, "tail_df": cfg.tail_df,
     }
     return pd.concat(frames, ignore_index=True), truth
+
+
+def _realistic_idiosyncratic(cfg: SyntheticConfig, t: int, n: int) -> np.ndarray:
+    """Stock-specific returns with different volatility per stock, volatility clustering
+    (a GARCH(1,1) process) and fat tails (Student-t shocks). Uses its own random generator
+    so the other parts of the market stay identical to the default settings.
+    """
+    rng = np.random.default_rng(cfg.seed + 1000)
+    if cfg.tail_df:  # Student-t shocks rescaled to variance 1
+        shocks = rng.standard_t(cfg.tail_df, (t, n)) * np.sqrt((cfg.tail_df - 2) / cfg.tail_df)
+    else:
+        shocks = rng.standard_normal((t, n))
+    # Long-run volatility per stock: log-normal around 1.2% a day.
+    level = 0.012 * np.exp(cfg.idio_vol_spread * rng.standard_normal(n) - cfg.idio_vol_spread ** 2 / 2)
+    if not cfg.idio_garch:
+        return level * shocks
+
+    # GARCH(1,1): variance today = w + a * (yesterday's move)^2 + b * variance yesterday,
+    # with a + b = idio_garch (how long calm or wild periods last).
+    a = 0.1
+    b = max(cfg.idio_garch - a, 0.0)
+    w = level ** 2 * (1 - a - b)
+    variance = level ** 2
+    out = np.empty((t, n))
+    for day in range(t):
+        out[day] = np.sqrt(variance) * shocks[day]
+        variance = w + a * out[day] ** 2 + b * variance
+    return out

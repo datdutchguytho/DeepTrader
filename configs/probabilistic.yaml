@@ -1,0 +1,39 @@
+# RISK MODELS: a synthetic market with realistic volatility (stocks differ in volatility,
+# calm and wild periods persist, fat tails) plus the planted lead-lag effect.
+# Compares models that forecast a whole distribution of tomorrow's return:
+# EWMA and GARCH (classic), a Student-t GRU (DeepAR-style) and FactorVAE, next to
+# ranking models (with MC-dropout uncertainty) for the Portfolio page. ~10 min on a CPU.
+name: probabilistic
+
+data:
+  source: synthetic
+  lookback: 20
+  synthetic:
+    n_stocks: 40
+    n_days: 1500
+    lead_strength: 0.4
+    idio_vol_spread: 0.5     # stock volatilities differ by a factor ~2-3
+    idio_garch: 0.95         # volatility clustering
+    tail_df: 4               # fat tails
+
+train:
+  epochs: 30
+  batch_size: 8
+  lr: 0.001
+  patience: 8
+  mc_dropout_samples: 20     # uncertainty of each score, used by the Portfolio page
+
+backtest:
+  top_frac: 0.1
+  cost_bps: 5
+
+models:
+  random: {}
+  reversal: {}
+  lightgbm: {}
+  ewma_vol: {}
+  garch: {}
+  gru: {dropout: 0.2}
+  cross_attention: {dropout: 0.2}
+  gru_t: {}
+  factorvae: {}

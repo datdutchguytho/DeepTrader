@@ -37,6 +37,7 @@ import pandas as pd
 from stockml.config import ExperimentConfig, load_config
 from stockml.data.dataset import MarketData, build_market_data
 from stockml.evaluation import evaluate, predictions_frame
+from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
 from stockml.models import build_predictor
 from stockml.training.run_logger import RunLogger
 
@@ -72,11 +73,27 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
         frames, summaries = [], {}
         for split in ("valid", "test"):
             scores = predictor.predict(data, split)
-            frames.append(predictions_frame(scores, data, split))
+            frame = predictions_frame(scores, data, split, predictor.prediction_uncertainty(data, split))
+            frames.append(frame)
             result = evaluate(scores, data, split, cfg.backtest)
             summaries[split] = result["summary"]
             for table in ("daily_ic", "backtest", "quantiles", "stock_ic"):
                 logger.save_frame(f"{split}_{table}.parquet", result[table])
+
+            # Models that forecast a whole distribution are also scored as risk models.
+            dist = predictor.predict_distribution(data, split)
+            if dist is not None:
+                days = data.splits[split]
+                scored = evaluate_distribution(dist, data.label_raw[days], data.mask[days], data.dates[days])
+                summaries[split]["distribution"] = scored["summary"]
+                logger.save_frame(f"{split}_distribution.parquet", distribution_frame(dist, data, split))
+                for table in ("coverage", "pit", "daily"):
+                    logger.save_frame(f"{split}_dist_{table}.parquet", scored[table])
+                if dist.extras:
+                    logger.save_arrays(f"{split}_risk_extras.npz", {
+                        **dist.extras, "dates": np.array(data.dates[days].strftime("%Y-%m-%d"), dtype=str),
+                        "tickers": np.array(data.tickers, dtype=str),
+                    })
 
         logger.save_frame("predictions.parquet", pd.concat(frames, ignore_index=True))
         logger.save_arrays("insights.npz", predictor.insights())
@@ -84,10 +101,14 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
         logger.status("done", progress=1.0)
 
         test = summaries["test"]
-        print(f"  {name:22s} test rank IC {test.get('rank_ic', np.nan):+.4f} "
-              f"(t={test.get('rank_ic_tstat', np.nan):+.1f})  "
-              f"long-short Sharpe (net) {test.get('long_short_net_sharpe', np.nan):+.2f}  "
-              f"[{time.time() - started:.0f}s]", flush=True)
+        line = (f"  {name:22s} test rank IC {test.get('rank_ic', np.nan):+.4f} "
+                f"(t={test.get('rank_ic_tstat', np.nan):+.1f})  "
+                f"long-short Sharpe (net) {test.get('long_short_net_sharpe', np.nan):+.2f}")
+        if "distribution" in test:
+            d = test["distribution"]
+            line += (f"  | NLL {d['nll']:.3f}, 90% interval holds {d['coverage_90']:.0%}, "
+                     f"vol rank IC {d['vol_rank_ic']:+.3f}")
+        print(f"{line}  [{time.time() - started:.0f}s]", flush=True)
     except Exception as error:  # report, so the dashboard can show it
         logger.status("failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
         print(f"  {name:22s} FAILED: {type(error).__name__}: {error}", flush=True)
@@ -124,8 +145,8 @@ def launch_worker(exp_dir: Path, name: str, status: ExperimentStatus) -> None:
     code = process.wait()
     if code != 0:
         # The process died without reporting (e.g. a native crash or out of memory).
-        status = exp_dir / name / "status.json"
-        if not status.exists() or '"failed"' not in status.read_text():
+        status_file = exp_dir / name / "status.json"
+        if not status_file.exists() or '"failed"' not in status_file.read_text():
             RunLogger(exp_dir / name).status("failed", error=f"worker process exited with code {code}")
         print(f"  {name:22s} FAILED: worker process exited with code {code}", flush=True)
 

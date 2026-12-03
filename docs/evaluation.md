@@ -33,6 +33,23 @@ stays close to 1.0, which is the variance of a standardised target).
 Reported per strategy: annualised return and volatility, Sharpe ratio, maximum
 drawdown, Calmar ratio, share of winning days.
 
+## Distribution metrics (`src/stockml/evaluation/probabilistic.py`)
+
+Models that predict a whole distribution (`ewma_vol`, `garch`, `gru_t`, `factorvae`,
+`chronos`) are also scored on how well that distribution matches what happened. These
+scores are shown on the **Distributions** page.
+
+| Metric | Definition | How to read it |
+|---|---|---|
+| **NLL** | −log p(actual return), averaged | lower is better; a *proper* score: honesty is optimal |
+| **CRPS** | distance between the predicted CDF and the actual return (closed form for normal / Student-t) | lower is better; in return units, less sensitive to the tails than NLL |
+| **Coverage** | share of returns inside the 50/80/90/98% central interval | should equal the level; below = too confident |
+| **PIT** | predicted CDF at the actual return | histogram should be flat; ∪-shape = too narrow, ∩-shape = too wide |
+| **VaR 5% / 1% exceedances** | share of days with a return below the predicted 5% / 1% quantile | should be 5% / 1% (Kupiec, 1995) |
+| **Volatility rank IC** | rank correlation of predicted std and \|actual return\| across stocks | does the model know *which* stocks will move most? |
+
+A model can rank returns badly and still forecast risk well (GARCH), and the reverse.
+
 ## A protocol that avoids fooling yourself
 
 1. **Fix the split dates in advance** (see `configs/us_stocks.yaml`) and leave an embargo.
@@ -50,6 +67,9 @@ drawdown, Calmar ratio, share of winning days.
    after decades of factor mining a new signal should clear t > 3.
 
 ## References
+
+* Gneiting, T., Raftery, A. (2007). Strictly proper scoring rules, prediction, and estimation. *JASA* 102.
+* Kupiec, P. (1995). Techniques for verifying the accuracy of risk measurement models. *J. Derivatives* 3.
 
 * Grinold, R. & Kahn, R. (2000). *Active Portfolio Management* (2nd ed.). McGraw-Hill. (IC and the "fundamental law of active management".)
 * Harvey, C., Liu, Y. & Zhu, H. (2016). *… and the Cross-Section of Expected Returns.* Review of Financial Studies 29(1).

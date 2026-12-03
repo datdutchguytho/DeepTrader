@@ -89,3 +89,11 @@ predictable than US large caps.
 * Noguer i Alonso, M. & Pereira Franklin, R. (2026). *Pretrained Time-Series Foundation Models for Financial Return Forecasting.* arXiv:2606.27100.
 * Rahimikia, E., Ni, H. & Wang, W. (2025). *Re(Visiting) Time Series Foundation Models in Finance.* arXiv:2511.18578.
 * Xu, W. et al. (2021). *HIST: A Graph-based Framework for Stock Trend Forecasting via Mining Concept-Oriented Shared Information.* arXiv:2110.13716.
+
+## Chronos as a distribution model (v0.2)
+
+Chronos samples many possible futures. Besides the median (its score), the 10% and 90%
+quantiles of those samples now define a normal distribution with
+`scale = (q90 − q10) / 2.563`, so Chronos also appears on the **Distributions** page and
+can be used as `vol_source` for a portfolio. This path is untested in the repository's
+CI (it needs the Hugging Face model download); please report problems.

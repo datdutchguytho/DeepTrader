@@ -27,8 +27,14 @@ MODEL_COLORS = {
     "dtml": SERIES[4], "master": SERIES[5], "cross_attention": SERIES[6], "cross_attention_off": SERIES[7],
     "random": GREYS[3], "historical_mean": GREYS[2], "momentum": GREYS[1], "reversal": GREYS[0],
     "chronos": "#2b2b2b", "kronos": "#5c3d99", "market": "#191919",
+    # distribution models (drawn dotted): related models share a colour, e.g. gru_t with gru
+    "ewma_vol": GREYS[1], "garch": SERIES[5], "gru_t": SERIES[2], "factorvae": SERIES[4],
+    # portfolios
+    "optimised": SERIES[0], "top": GREYS[1], "top_bottom": GREYS[1], "equal_weight": GREYS[0],
 }
-BASELINES = {"random", "historical_mean", "momentum", "reversal", "market"}
+BASELINES = {"random", "historical_mean", "momentum", "reversal", "market", "ewma_vol", "top", "top_bottom",
+             "equal_weight"}
+DISTRIBUTION_MODELS = {"garch", "gru_t", "factorvae"}
 
 
 def model_color(model: str) -> str:
@@ -39,7 +45,8 @@ def model_color(model: str) -> str:
 
 
 def _line_style(model: str) -> dict:
-    return {"color": model_color(model), "width": 2, "dash": "dash" if model in BASELINES else "solid"}
+    dash = "dash" if model in BASELINES else "dot" if model in DISTRIBUTION_MODELS else "solid"
+    return {"color": model_color(model), "width": 2, "dash": dash}
 
 
 def layout(fig: go.Figure, title: str, height: int = 380, **axes) -> go.Figure:
@@ -308,3 +315,126 @@ def temporal_weights(weights: np.ndarray, model: str) -> go.Figure:
     fig.add_hline(y=1 / len(weights), line_dash="dot", line_color=GREYS[1], annotation_text="uniform")
     return layout(fig, f"{model}: average attention over the lookback days", xaxis_title="day in window",
                    yaxis_title="weight")
+
+
+# ------------------------------------------------------------- distributions page --
+def calibration_curve(coverage: dict[str, pd.DataFrame]) -> go.Figure:
+    """Observed vs promised share of outcomes inside the central intervals."""
+    fig = go.Figure(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="perfectly calibrated",
+                               line=dict(color=GREYS[2], width=1, dash="dash"), hoverinfo="skip"))
+    for model, table in coverage.items():
+        fig.add_trace(go.Scatter(x=table["nominal"], y=table["observed"], name=model, mode="lines+markers",
+                                 line=_line_style(model), marker=dict(size=8),
+                                 hovertemplate=model + ": %{x:.0%} interval holds %{y:.1%}<extra></extra>"))
+    return layout(fig, "Calibration: share of outcomes inside the predicted interval",
+                  xaxis_title="interval size (promised share)", yaxis_title="observed share",
+                  xaxis_tickformat=".0%", yaxis_tickformat=".0%")
+
+
+def pit_histograms(pits: dict[str, pd.DataFrame]) -> go.Figure:
+    fig = go.Figure()
+    for model, table in pits.items():
+        fig.add_trace(go.Scatter(x=table["bin"], y=table["density"], name=model, mode="lines",
+                                 line={**_line_style(model), "shape": "hvh"},
+                                 hovertemplate=model + " %{x:.2f}: %{y:.2f}<extra></extra>"))
+    fig.add_hline(y=1, line=dict(color=GREYS[2], dash="dash", width=1),
+                  annotation_text="calibrated", annotation_position="top left")
+    return layout(fig, "PIT histogram (flat = calibrated; U = too narrow; hump = too wide)",
+                  xaxis_title="forecast probability of a return at or below the actual one",
+                  yaxis_title="density")
+
+
+def volatility_over_time(daily: dict[str, pd.DataFrame], window: int = 20) -> go.Figure:
+    """Average predicted standard deviation per model vs the realised spread of returns."""
+    fig = go.Figure()
+    first = next(iter(daily.values()))
+    realised = first.set_index("date")["realised_std"].rolling(window, min_periods=1).mean()
+    fig.add_trace(go.Scatter(x=realised.index, y=realised.values, name="realised", mode="lines",
+                             line=dict(color="#191919", width=2)))
+    for model, table in daily.items():
+        series = table.set_index("date")["pred_std"].rolling(window, min_periods=1).mean()
+        fig.add_trace(go.Scatter(x=series.index, y=series.values, name=model, mode="lines", line=_line_style(model)))
+    return layout(fig, f"Predicted vs realised daily volatility (average over stocks, {window}-day mean)",
+                  yaxis_title="daily standard deviation", yaxis_tickformat=".1%", unified=True)
+
+
+def var_exceedances(daily: dict[str, pd.DataFrame], level: str = "var5", window: int = 60) -> go.Figure:
+    target = 0.05 if level == "var5" else 0.01
+    fig = go.Figure()
+    for model, table in daily.items():
+        series = table.set_index("date")[f"{level}_exceed"].rolling(window, min_periods=10).mean()
+        fig.add_trace(go.Scatter(x=series.index, y=series.values, name=model, mode="lines", line=_line_style(model)))
+    fig.add_hline(y=target, line=dict(color=GREYS[2], dash="dash", width=1),
+                  annotation_text=f"target {target:.0%}", annotation_position="top left")
+    return layout(fig, f"How often returns fell below the predicted {target:.0%} worst case ({window}-day average)",
+                  yaxis_title="share of stock-days", yaxis_tickformat=".0%", unified=True)
+
+
+def fan_chart(frame: pd.DataFrame, ticker: str, model: str) -> go.Figure:
+    """One stock: predicted 50% and 90% ranges with the returns that happened."""
+    from scipy import stats
+
+    f = frame[frame["ticker"] == ticker].sort_values("date")
+    df = f["df"].astype(float).to_numpy()
+
+    def quantile(q: float) -> np.ndarray:
+        normal = stats.norm.ppf(q) * np.ones(len(f))
+        t = stats.t.ppf(q, np.where(np.isfinite(df), df, 1e6))
+        return f["loc"].to_numpy() + f["scale"].to_numpy() * np.where(np.isfinite(df), t, normal)
+
+    fig = go.Figure()
+    for low, high, alpha, label in [(0.05, 0.95, 0.15, "90% range"), (0.25, 0.75, 0.3, "50% range")]:
+        fig.add_trace(go.Scatter(x=f["date"], y=quantile(high), mode="lines", line=dict(width=0),
+                                 showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=f["date"], y=quantile(low), mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=f"rgba(37,125,224,{alpha})", name=label, hoverinfo="skip"))
+    outside = (f["label"] < quantile(0.05)) | (f["label"] > quantile(0.95))
+    fig.add_trace(go.Scatter(x=f["date"][~outside], y=f["label"][~outside], mode="markers", name="actual return",
+                             marker=dict(color=GREYS[0], size=4), hovertemplate="%{x|%Y-%m-%d}: %{y:.2%}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=f["date"][outside], y=f["label"][outside], mode="markers",
+                             name=f"outside the 90% range ({outside.mean():.0%} of days)",
+                             marker=dict(color=SERIES[7], size=6), hovertemplate="%{x|%Y-%m-%d}: %{y:.2%}<extra></extra>"))
+    return layout(fig, f"{model}: forecast ranges for {ticker} and what happened", height=440,
+                  yaxis_title="next-day return", yaxis_tickformat=".1%")
+
+
+# ------------------------------------------------------------------- portfolio page --
+def wealth(daily: pd.DataFrame, strategies: list[str], column: str = "net") -> go.Figure:
+    fig = go.Figure()
+    for name in strategies:
+        curve = (1 + daily.set_index("date")[f"{name}_{column}"]).cumprod()
+        fig.add_trace(go.Scatter(x=curve.index, y=curve.values, name=name, mode="lines", line=_line_style(name)))
+    return layout(fig, f"Growth of 1 ({'after' if column == 'net' else 'before'} trading costs)",
+                  yaxis_title="value", unified=True)
+
+
+def portfolio_drawdowns(daily: pd.DataFrame, strategies: list[str]) -> go.Figure:
+    fig = go.Figure()
+    for name in strategies:
+        curve = (1 + daily.set_index("date")[f"{name}_net"]).cumprod()
+        drawdown = curve / curve.cummax() - 1
+        fig.add_trace(go.Scatter(x=drawdown.index, y=drawdown.values, name=name, mode="lines", line=_line_style(name)))
+    return layout(fig, "Drawdown: loss from the previous peak", yaxis_title="drawdown",
+                  yaxis_tickformat=".0%", unified=True)
+
+
+def predicted_vs_realised_risk(daily: pd.DataFrame, window: int = 60) -> go.Figure:
+    d = daily.set_index("date")
+    realised = d["optimised_net"].rolling(window, min_periods=20).std() * np.sqrt(252)
+    predicted = (d["ex_ante_vol"] * np.sqrt(252)).rolling(window, min_periods=1).mean()
+    fig = go.Figure([
+        go.Scatter(x=realised.index, y=realised.values, name=f"realised ({window}-day)", mode="lines",
+                   line=dict(color="#191919", width=2)),
+        go.Scatter(x=predicted.index, y=predicted.values, name="predicted by the risk model", mode="lines",
+                   line=dict(color=SERIES[0], width=2, dash="dot")),
+    ])
+    return layout(fig, "Does the risk model get the portfolio's volatility right? (annualised)",
+                  yaxis_title="volatility", yaxis_tickformat=".0%", unified=True)
+
+
+def holdings_bar(weights: pd.Series, title: str) -> go.Figure:
+    weights = weights.sort_values()
+    colors = [SERIES[0] if w > 0 else SERIES[7] for w in weights]
+    fig = go.Figure(go.Bar(x=weights.values, y=weights.index, orientation="h", marker_color=colors,
+                           hovertemplate="%{y}: %{x:.2%}<extra></extra>"))
+    return layout(fig, title, height=max(300, 18 * len(weights)), xaxis_tickformat=".1%")

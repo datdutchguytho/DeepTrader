@@ -11,7 +11,8 @@ from stockml.dashboard.ui import page_setup
 page_setup("Docs", "📚")
 
 docs = {"Overview": Path("docs/README.md"), "Config files & settings": Path("docs/configs.md"),
-        "Data": Path("docs/data.md"), "Evaluation": Path("docs/evaluation.md")}
+        "Data": Path("docs/data.md"), "Evaluation": Path("docs/evaluation.md"),
+        "Portfolio": Path("docs/portfolio.md"), "Changelog": Path("CHANGELOG.md")}
 docs.update({p.stem.replace("_", " ").title(): p for p in sorted(Path("docs/models").glob("*.md"))})
 docs = {name: path for name, path in docs.items() if path.exists()}
 

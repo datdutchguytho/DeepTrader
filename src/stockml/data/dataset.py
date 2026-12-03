@@ -10,6 +10,8 @@ Shapes used everywhere in this project::
     label_raw      : (T, N)      next-day return (for backtests)
     label          : (T, N)      cross-sectionally standardised next-day return (training target)
     mask           : (T, N)      True where the stock trades and has a label
+    stock_vol      : (T, N)      each stock's recent daily volatility (20-day std of returns up
+                                 to day t); the distribution models predict relative to it
 
 This module does not import PyTorch (the torch ``DailyDataset`` lives in
 ``training/trainer.py``), so LightGBM can run without loading it.
@@ -50,6 +52,7 @@ class MarketData:
     splits: dict[str, np.ndarray] = field(default_factory=dict)
     prices: pd.DataFrame | None = None       # long OHLCV frame (for the dashboard / pretrained models)
     metadata: dict = field(default_factory=dict)
+    stock_vol: np.ndarray | None = None      # (T, N) recent volatility, known at the close of day t
 
     @property
     def n_stocks(self) -> int:
@@ -65,6 +68,7 @@ class MarketData:
             "y": self.label[t],
             "y_raw": self.label_raw[t],
             "mask": self.mask[t],
+            "vol": self.stock_vol[t],
         }
 
     def split_dates(self, split: str) -> pd.DatetimeIndex:
@@ -94,6 +98,7 @@ def build_market_data(cfg: DataConfig) -> MarketData:
         label = feat.cross_sectional_zscore(np.where(mask, label_raw, np.nan)[..., None], clip=3.0)[..., 0]
 
     market = feat.market_features(wide)
+    stock_vol = recent_volatility(wide["close"])
 
     data = MarketData(
         dates=dates,
@@ -108,10 +113,24 @@ def build_market_data(cfg: DataConfig) -> MarketData:
         lookback=cfg.lookback,
         prices=prices,
         metadata=metadata,
+        stock_vol=stock_vol,
     )
     data.splits = make_splits(data, cfg)
     _standardise_market_features(data)
     return data
+
+
+def recent_volatility(close: pd.DataFrame, window: int = 20, floor: float = 0.002) -> np.ndarray:
+    """Standard deviation of each stock's daily returns over the last ``window`` days.
+
+    Missing values (new listings) are filled with that day's median across stocks;
+    a floor avoids dividing by ~0 for stocks that barely moved.
+    """
+    returns = close.pct_change(fill_method=None)
+    vol = returns.rolling(window, min_periods=window // 2).std()
+    vol = vol.apply(lambda row: row.fillna(row.median()), axis=1)
+    vol = vol.fillna(vol.stack().median() if vol.notna().any().any() else 0.01)
+    return np.maximum(vol.to_numpy(), floor).astype(np.float32)
 
 
 def make_splits(data: MarketData, cfg: DataConfig) -> dict[str, np.ndarray]:

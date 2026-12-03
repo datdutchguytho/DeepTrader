@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stockml"
-version = "0.1.0"
+version = "0.2.0"
 description = "A readable lab for comparing machine-learning models on cross-sectional stock return prediction."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,6 +19,8 @@ dependencies = [
     "yfinance>=0.2.40",
     "streamlit>=1.37",
     "plotly>=5.18",
+    "arch>=6.2",
+    "cvxpy>=1.4",
 ]
 
 [project.optional-dependencies]

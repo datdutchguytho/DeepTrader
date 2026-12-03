@@ -1,0 +1,105 @@
+# Portfolio: from scores to weights
+
+Code: `src/stockml/portfolio/` · dashboard page **6 · Portfolio** · CLI `python -m stockml.portfolio`
+
+> A research tool, not investment advice. A good backtest is necessary, not sufficient.
+
+The models output a score per stock and day. This module turns those scores into
+portfolio weights in four steps, then backtests the result against simple comparisons.
+
+```
+scores of several models ─► 1 blend ─► 2 expected returns ─► 4 optimiser ─► weights ─► backtest
+past returns / FactorVAE ─────────────► 3 risk model ──────────┘
+```
+
+## 1 · Blend (`signals.py`)
+
+* Each model's scores are converted to **ranks** each day, then to a z-score
+  (uniform ranks mapped through the normal quantile). Ranks make models with very
+  different score scales comparable and ignore outliers.
+* Optional **confidence**: with MC dropout (`training.mc_dropout_samples > 0`) each score
+  has a standard deviation; scores the model is unsure about are shrunk by
+  `1 / (1 + (sd / typical sd)²)`.
+* The z-scores are averaged across models; optional exponential smoothing over days
+  (`smoothing_halflife`) reduces trading.
+
+## 2 · Expected returns: Grinold's rule
+
+```
+expected return_i = IC × volatility_i × z_i
+```
+
+Grinold & Kahn's "alpha = IC × volatility × score": a signal with a rank IC of 0.03 earns
+on average 0.03 standard deviations per unit of score. The IC is the blend's rank IC on
+the **validation** period (clipped to [0, 0.2]); if it is ≤ 0, expected returns are zero
+and the optimiser builds the minimum-risk portfolio. Volatility is the 60-day realised
+volatility or, with `vol_source`, a distribution model's forecast (e.g. `garch`).
+
+## 3 · Risk model (`risk.py`)
+
+The optimiser needs the covariance between all pairs of stocks. With 1000 stocks that is
+500 000 numbers, far too many to estimate from a few hundred days. A **factor model**
+needs far fewer:
+
+```
+covariance = B Fᵀ F Bᵀ + diag(specific variance)
+```
+
+* `pca` (default): the `n_factors` main components of the last `risk_window` days of
+  returns (shrinks noise like Ledoit & Wolf, 2004, but scales to many stocks).
+* `factorvae`: the factor exposures and stock-specific risk predicted by the FactorVAE
+  model for each day.
+
+## 4 · Optimiser (`optimizer.py`, cvxpy)
+
+```
+maximise   αᵀw − risk_aversion × wᵀΣw − cost × |w − w_current| / holding days
+```
+
+| Style | Constraints |
+|---|---|
+| `long_only` | w ≥ 0, Σw = 1, w ≤ `max_weight` |
+| `long_short` | Σw = 0, Σ\|w\| ≤ `gross_exposure`, \|w\| ≤ `max_weight` |
+
+* The cost term makes the optimiser trade only when the expected gain exceeds the cost.
+  It is divided by the expected holding period (`rebalance_every`), because the gain of
+  a trade is earned on every day the position is held.
+* `rebalance_every` defaults to 1 (daily), because the models predict one day ahead. On
+  `probabilistic.yaml`, `cross_attention` alone, long-short: daily rebalancing gave a net
+  Sharpe of 3.3 (the naive top/bottom 10% portfolio: 2.0, with 2.4× the turnover);
+  weekly rebalancing lost money after costs. Weekly is 5× faster to backtest for a quick look.
+
+## Backtest (`backtest.py`)
+
+* Between rebalances the weights **drift** with prices; costs are charged on the
+  traded amount, `cost_bps` per trade.
+* Compared with: `equal_weight` and `top` (equal-weighted top 10% of the blend) for
+  long-only; `top_bottom` (long top 10%, short bottom 10%) for long-short.
+* Reported: annual return before and after costs, volatility, Sharpe, maximum drawdown,
+  turnover, cost per year, average number of positions, and **predicted vs realised
+  volatility** (a check on the risk model).
+
+Outputs: `runs/<experiment>/portfolios/<name>/` with `config.json`, `daily.parquet`,
+`weights.parquet` and `summary.json`.
+
+## Command line
+
+```bash
+python -m stockml.portfolio --exp-dir runs/probabilistic_2026... --name blend \
+    --models lightgbm gru cross_attention --style long_short --vol-source garch
+python -m stockml.portfolio --help        # every setting
+```
+
+## Tuning without fooling yourself
+
+Choose settings on `--split valid`, then run `test` **once**. Each extra test run spends
+some of the test period's credibility (see Evaluation → protocol).
+
+## References
+
+* Grinold, R., Kahn, R. (2000). *Active Portfolio Management*, 2nd ed. McGraw-Hill.
+* Ledoit, O., Wolf, M. (2004). Honey, I shrunk the sample covariance matrix. *J. Portfolio Management* 30.
+* Boyd, S. et al. (2017). Multi-period trading via convex optimization. *Foundations and Trends in Optimization* 3.
+* Diamond, S., Boyd, S. (2016). CVXPY: a Python-embedded modeling language for convex optimization. *JMLR* 17.
+* DeMiguel, V., Garlappi, L., Uppal, R. (2009). Optimal versus naive diversification: how inefficient
+  is the 1/N portfolio strategy? *Rev. Financial Studies* 22.

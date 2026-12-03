@@ -19,7 +19,7 @@ import numpy as np
 
 from stockml.config import TrainConfig
 from stockml.data.dataset import MarketData
-from stockml.models.base import Predictor
+from stockml.models.base import Distribution, Predictor
 
 # name -> ("module:Class", default hyper-parameters). Neural networks share the Trainer.
 NEURAL_NETS: dict[str, tuple[str, dict[str, Any]]] = {
@@ -30,6 +30,9 @@ NEURAL_NETS: dict[str, tuple[str, dict[str, Any]]] = {
     "master": ("stockml.models.master:MASTER", {}),
     "cross_attention": ("stockml.models.cross_attention:CrossStockAttention", {"use_cross_attention": True}),
     "cross_attention_off": ("stockml.models.cross_attention:CrossStockAttention", {"use_cross_attention": False}),
+    # forecast a whole distribution (trained on likelihood; also scored as risk models)
+    "gru_t": ("stockml.models.distributional:StudentTGRU", {}),
+    "factorvae": ("stockml.models.factorvae:FactorVAE", {}),
 }
 
 # Everything else implements ``Predictor`` directly.
@@ -39,6 +42,8 @@ OTHER_PREDICTORS: dict[str, str] = {
     "momentum": "stockml.models.baselines:Momentum",
     "reversal": "stockml.models.baselines:ShortTermReversal",
     "lightgbm": "stockml.models.lightgbm_model:LightGBMModel",
+    "ewma_vol": "stockml.models.volatility:EWMAVolatility",
+    "garch": "stockml.models.volatility:GARCHModel",
     "chronos": "stockml.models.pretrained.chronos_model:ChronosModel",
     "kronos": "stockml.models.pretrained.kronos_model:KronosModel",
 }
@@ -59,7 +64,11 @@ DESCRIPTIONS: dict[str, str] = {
     "master": "market-gated features, attention within and across stocks (Li et al. 2024)",
     "cross_attention": "this repo's design: one target stock attends to all others' recent history",
     "cross_attention_off": "same network with the cross-stock attention removed (ablation)",
-    "chronos": "pretrained time-series foundation model, zero-shot (needs the 'pretrained' extra)",
+    "ewma_vol": "risk model: RiskMetrics exponentially weighted volatility (ranks calm stocks first)",
+    "garch": "risk model: GARCH(1,1) with fat tails, fitted per stock (Bollerslev 1986)",
+    "gru_t": "risk + return: GRU that forecasts a Student-t distribution (DeepAR-style, Salinas et al. 2020)",
+    "factorvae": "risk + return: learned factor model with uncertainty; gives correlations (Duan et al. 2022)",
+    "chronos": "pretrained time-series foundation model, zero-shot; also a forecast spread (needs 'pretrained')",
     "kronos": "pretrained candlestick foundation model, zero-shot (needs the 'pretrained' extra)",
 }
 
@@ -98,10 +107,20 @@ class NeuralPredictor(Predictor):
         self.trainer.fit(data)
 
     def predict(self, data: MarketData, split: str) -> np.ndarray:
-        scores, insights = self.trainer.predict(data, split, collect_insights=(split == "test"))
-        if insights:
-            self._insights = insights
-        return scores
+        self._last = self.trainer.predict(data, split, collect_insights=(split == "test"),
+                                          mc_samples=self.train_cfg.mc_dropout_samples)
+        if self._last["insights"]:
+            self._insights = self._last["insights"]
+        return self._last["scores"]
+
+    def predict_distribution(self, data: MarketData, split: str) -> Distribution | None:
+        if self._last["distribution"] is None:
+            return None
+        loc, scale, df = self._last["distribution"]
+        return Distribution(loc, scale, df, extras=self._last["extras"])
+
+    def prediction_uncertainty(self, data: MarketData, split: str) -> np.ndarray | None:
+        return self._last["uncertainty"]
 
     def insights(self) -> dict[str, np.ndarray]:
         return self._insights

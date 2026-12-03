@@ -116,3 +116,31 @@ def load_insights(run_dir: Path) -> dict[str, np.ndarray]:
         return {}
     with np.load(path, allow_pickle=False) as arrays:
         return {name: arrays[name] for name in arrays.files}
+
+
+DISTRIBUTION_COLUMNS = {
+    "nll": "NLL", "crps_bps": "CRPS (bps)", "coverage_50": "50% interval holds", "coverage_90": "90% interval holds",
+    "var5_exceed": "Below 5% VaR", "var1_exceed": "Below 1% VaR", "vol_rank_ic": "Vol rank IC",
+    "vol_rank_ic_tstat": "Vol rank IC t-stat", "pred_std_mean": "Predicted std", "realised_std": "Realised std",
+    "median_df": "Tail df (median)",
+}
+
+
+def distribution_leaderboard(exp_dir: Path, split: str = "test") -> pd.DataFrame:
+    """One row per model that forecast a distribution, with the probabilistic scores."""
+    rows = []
+    for model in model_runs(exp_dir):
+        summary = read_json(exp_dir / model / "summary.json")
+        values = (summary or {}).get(split, {}).get("distribution")
+        if values:
+            rows.append({"Model": model, **{label: values.get(key, np.nan) for key, label in DISTRIBUTION_COLUMNS.items()}})
+    frame = pd.DataFrame(rows)
+    return frame.sort_values("NLL").reset_index(drop=True) if len(frame) else frame
+
+
+def list_portfolios(exp_dir: Path) -> list[str]:
+    root = exp_dir / "portfolios"
+    if not root.exists():
+        return []
+    folders = [p for p in root.iterdir() if (p / "config.json").exists()]
+    return [p.name for p in sorted(folders, key=lambda p: p.stat().st_mtime, reverse=True)]

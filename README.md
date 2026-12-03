@@ -40,6 +40,8 @@ The same from a terminal:
 python -m stockml.data.datasets download --name us_large_cap_50 --universe us_large_cap_50 --start 2010-01-01
 python -m stockml.run --config configs/us_stocks.yaml        # or quick_test.yaml, synthetic.yaml
 python -m stockml.config                                     # every setting, explained
+python -m stockml.run --config configs/probabilistic.yaml   # v0.2: distribution models
+python -m stockml.portfolio --exp-dir runs/<experiment> --models lightgbm gru   # optimised portfolio
 ```
 
 Useful flags: `--models gru cross_attention` (run a subset), `--epochs 3`, `--device cuda`.
@@ -57,6 +59,13 @@ Config files are explained in [docs/configs.md](docs/configs.md).
 | `master` | `models/master.py` | yes: over time *and* stocks, market gate | [master](docs/models/master.md) |
 | `cross_attention` / `cross_attention_off` | `models/cross_attention.py` | yes / ablation without | [cross_attention](docs/models/cross_attention.md) |
 | `chronos`, `kronos` (optional) | `models/pretrained/` | no: zero-shot foundation models | [pretrained](docs/models/pretrained.md) |
+| `ewma_vol`, `garch` 🎲 | `models/volatility.py` | no: classical volatility forecasts | [volatility](docs/models/volatility.md) |
+| `gru_t` 🎲 | `models/distributional.py` | via market features | [gru_t](docs/models/gru_t.md) |
+| `factorvae` 🎲 | `models/factorvae.py` | yes: learned latent factors | [factorvae](docs/models/factorvae.md) |
+
+🎲 = predicts a full return distribution (mean, spread, tails), scored on the
+Distributions page; see `configs/probabilistic.yaml`. Any network can also report
+its uncertainty with MC dropout (`training.mc_dropout_samples`).
 
 Each doc explains the architecture, the reasoning behind it, the differences from
 the original paper, and the references.
@@ -75,6 +84,10 @@ the original paper, and the references.
 * **Results**: rank IC with confidence intervals, IC distributions, rolling and cumulative
   IC, quantile returns, validation-vs-test check, cumulative returns, drawdowns, rolling
   Sharpe, turnover, monthly IC heatmap, gross-vs-net, score scatter, IC per stock.
+* **Distributions**: risk forecasts of the 🎲 models: NLL/CRPS table, calibration and
+  PIT charts, VaR exceedances, volatility over time, a fan chart per stock.
+* **Portfolio**: blend models into optimised weights (cvxpy, with costs and limits) and
+  backtest them against equal-weight and top-10% portfolios. See [docs/portfolio.md](docs/portfolio.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,
   LightGBM feature importance.

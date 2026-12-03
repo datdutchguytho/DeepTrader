@@ -38,6 +38,12 @@ class SyntheticConfig:
     lead_strength: float = opt(0.4, "how strongly followers copy their leader's move one day later "
                                     "(0 = no lead-lag; at 0.25 the models stop finding it)")
     reversal_strength: float = opt(0.05, "how much of yesterday's own move each stock gives back")
+    idio_vol_spread: float = opt(0.0, "0 = every stock equally volatile; 0.5 = stock volatilities differ "
+                                      "by a factor ~2-3 (for the risk models)")
+    idio_garch: float = opt(0.0, "0 = no volatility clustering per stock; 0.95 = calm and wild periods "
+                                 "persist for weeks, as in real data (GARCH persistence)")
+    tail_df: float = opt(0.0, "0 = normal shocks; 3-5 = fat tails like real returns (Student-t degrees "
+                              "of freedom)")
     seed: int = opt(0, "random seed: same seed = same market")
 
 
@@ -78,6 +84,9 @@ class TrainConfig:
     device: str = opt("auto", "hardware: auto picks CUDA, then Apple MPS, then CPU",
                       choices=["auto", "cpu", "cuda", "mps"])
     log_every: int = opt(10, "log the training loss and update progress every N batches")
+    mc_dropout_samples: int = opt(0, "0 = off; e.g. 20 = after training, predict 20 more times with dropout "
+                                     "switched on and save the spread as the model's uncertainty "
+                                     "(MC dropout, Gal & Ghahramani 2016)")
 
 
 @dataclass

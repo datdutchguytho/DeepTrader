@@ -30,8 +30,9 @@ def evaluate(scores: np.ndarray, data: MarketData, split: str, cfg: BacktestConf
             "quantiles": quantiles, "stock_ic": stock_ic.to_frame()}
 
 
-def predictions_frame(scores: np.ndarray, data: MarketData, split: str) -> pd.DataFrame:
-    """Long table of (date, ticker, score, label) for the tested days."""
+def predictions_frame(scores: np.ndarray, data: MarketData, split: str,
+                      uncertainty: np.ndarray | None = None) -> pd.DataFrame:
+    """Long table of (date, ticker, score, label[, score_std]) for the tested days."""
     days = data.splits[split]
     frame = pd.DataFrame({
         "date": np.repeat(data.dates[days], data.n_stocks),
@@ -40,5 +41,7 @@ def predictions_frame(scores: np.ndarray, data: MarketData, split: str) -> pd.Da
         "label": data.label_raw[days].reshape(-1),
         "valid": data.mask[days].reshape(-1),
     })
+    if uncertainty is not None:
+        frame["score_std"] = uncertainty.reshape(-1)
     frame["split"] = split
     return frame[frame["valid"] & np.isfinite(frame["score"])].drop(columns="valid")
