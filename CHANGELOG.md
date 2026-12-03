@@ -2,6 +2,13 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Benchmarks**: compare portfolios with the S&P 500 (SPY), MSCI World (URTH), ACWI, ...
+  added from the Stooq zip, Yahoo or a CSV (Data page → Benchmarks; `python -m
+  stockml.data.benchmarks`). Excess return, beta, alpha, tracking error, information
+  ratio, up/down capture.
+* Portfolio backtests can cover only the end of the period (`last_days`, e.g. last year).
+* `configs/last_year.yaml`: test on the most recent 12 months.
+
 * **Optimiser page** (7): the best portfolio for a budget, proportional costs and fixed
   fees, starting from your current holdings (table or CSV). Deterministic mode:
   Grinold expected returns + PCA risk, mean-variance with a volatility limit.

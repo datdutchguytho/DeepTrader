@@ -31,7 +31,10 @@ MODEL_COLORS = {
     "ewma_vol": GREYS[1], "garch": SERIES[5], "gru_t": SERIES[2], "factorvae": SERIES[4],
     # portfolios
     "optimised": SERIES[0], "top": GREYS[1], "top_bottom": GREYS[1], "equal_weight": GREYS[0],
+    # benchmarks (dash-dot)
+    "SPY": "#191919", "URTH": SERIES[3], "ACWI": SERIES[1], "VT": SERIES[5], "QQQ": SERIES[6],
 }
+BENCHMARK_NAMES = {"SPY", "URTH", "ACWI", "VT", "QQQ", "IWDA.AS", "VWCE.DE", "^GSPC"}
 BASELINES = {"random", "historical_mean", "momentum", "reversal", "market", "ewma_vol", "top", "top_bottom",
              "equal_weight"}
 DISTRIBUTION_MODELS = {"garch", "gru_t", "factorvae"}
@@ -45,7 +48,8 @@ def model_color(model: str) -> str:
 
 
 def _line_style(model: str) -> dict:
-    dash = "dash" if model in BASELINES else "dot" if model in DISTRIBUTION_MODELS else "solid"
+    dash = ("dash" if model in BASELINES else "dot" if model in DISTRIBUTION_MODELS
+            else "dashdot" if model in BENCHMARK_NAMES or model.isupper() else "solid")
     return {"color": model_color(model), "width": 2, "dash": dash}
 
 

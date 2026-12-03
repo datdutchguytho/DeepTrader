@@ -82,6 +82,36 @@ maximise   αᵀw − risk_aversion × wᵀΣw − cost × |w − w_current| / h
 Outputs: `runs/<experiment>/portfolios/<name>/` with `config.json`, `daily.parquet`,
 `weights.parquet` and `summary.json`.
 
+## Benchmarks: S&P 500, world ETFs
+
+Add index funds on the Data page → *Benchmarks* (from the Stooq zip, Yahoo or a CSV), then
+choose them on the Portfolio page. `last_days` (e.g. 252 = the last year) restricts the
+backtest to the end of the period. Each benchmark is bought and held (no costs), using the
+same timing as the portfolio: the return on day *d* is from the close of *d* to the next close.
+
+| Measure | Meaning |
+|---|---|
+| excess return | portfolio − benchmark, per year |
+| beta | how much the portfolio moves when the benchmark moves 1% |
+| alpha | return per year not explained by beta × benchmark |
+| tracking error | volatility of the difference |
+| information ratio | excess return / tracking error (≈ the Sharpe ratio of beating the index) |
+| up / down capture | share of the benchmark's up (down) days' return the portfolio got |
+
+Things to keep in mind:
+
+* **Like for like.** The long-only portfolio is the one to compare with an index. A long-short
+  portfolio is market-neutral by design (beta ≈ 0); judge it by Sharpe ratio and alpha.
+* **Same universe, same currency, same dividends.** The stocks are the ~1000 most traded US
+  stocks in dollars, so SPY (S&P 500) is the closest index; URTH/ACWI add non-US stocks.
+  A euro-listed fund (IWDA, VWCE) mixes in the EUR/USD rate. Yahoo prices include dividends;
+  use the same source for stocks and benchmark.
+* **Survivorship.** Stooq mostly lacks delisted companies, which flatters a stock portfolio
+  against an index that held the losers too, especially over long periods.
+* **One year is short.** With ~15% volatility, a 5% difference in one year is within luck
+  (standard error of a one-year excess return ≈ the tracking error).
+* For an honest "last year" test, train on data up to just before it: `configs/last_year.yaml`.
+
 ## What to hold now
 
 The backtest answers "what would this have earned". For a decision about today, with your

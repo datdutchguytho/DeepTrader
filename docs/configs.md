@@ -21,6 +21,7 @@ result can be reproduced.
 | `us_stocks.yaml` | saved dataset `us_large_cap_50` (download it on the Data page) | all 12, smaller networks | the real test: train 2010–2019, validate 2020–21, test 2022+ |
 | `large_universe.yaml` | dataset `us_top1000` (import the Stooq zip on the Data page) | baselines, LightGBM, GRU, cross_attention | the scaled-up test: ~1000 stocks, train 2005–2016, test 2020+ (hours on CPU) |
 | `probabilistic.yaml` | synthetic market with volatility clustering and fat tails, 40 stocks | baselines, LightGBM, EWMA, GARCH, GRU and cross_attention (with MC dropout), gru_t, FactorVAE | compare distribution forecasts and build portfolios (~10 min on CPU) |
+| `last_year.yaml` | dataset `us_top1000`, updated to now | reversal, LightGBM, GRU, cross_attention, GARCH | test on the most recent 12 months against SPY / world ETFs (Portfolio page, *last year*) |
 | `csv_example.yaml` | your own CSV file | a selection | template for your own data (uploading the CSV on the Data page is easier) |
 
 ## Structure

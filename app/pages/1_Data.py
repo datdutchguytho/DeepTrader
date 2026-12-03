@@ -20,7 +20,7 @@ from stockml import jobs
 from stockml.config import SyntheticConfig
 from stockml.dashboard import charts
 from stockml.dashboard.ui import page_setup, show
-from stockml.data import datasets
+from stockml.data import benchmarks, datasets
 from stockml.data import features as feat
 from stockml.data.universe import UNIVERSES
 
@@ -29,9 +29,9 @@ page_setup("Data", "🗂️", "Step 1 of 3: create a dataset once, then train on
 # Downloads made with earlier versions (data/cache/) become datasets automatically.
 datasets.import_old_downloads()
 
-tab_list, tab_stooq, tab_download, tab_upload, tab_synthetic, tab_explore = st.tabs(
+tab_list, tab_stooq, tab_download, tab_upload, tab_synthetic, tab_bench, tab_explore = st.tabs(
     ["📋 Your datasets", "📦 Import Stooq zip", "⬇️ Download from Yahoo", "📤 Upload CSV", "🧪 Generate synthetic",
-     "🔍 Explore a dataset"]
+     "📏 Benchmarks", "🔍 Explore a dataset"]
 )
 
 
@@ -237,6 +237,47 @@ with tab_synthetic:
         except ValueError as error:
             st.error(str(error))
 
+
+# ------------------------------------------------------------- benchmarks --
+with tab_bench:
+    st.markdown("**Benchmarks** are index funds to compare a portfolio with, e.g. the S&P 500 or a world ETF. "
+                "Pick them on the **Portfolio** page. Use the same source as your stocks where you can, and a "
+                "dollar-listed fund for US stocks (otherwise the EUR/USD rate is mixed in).")
+    st.dataframe(pd.DataFrame([{"ticker": k, "index": v} for k, v in benchmarks.SUGGESTED.items()]),
+                 hide_index=True, width="stretch")
+    saved = benchmarks.list_benchmarks()
+    if not saved.empty:
+        st.markdown("**Saved benchmarks**")
+        st.dataframe(saved.astype(str), hide_index=True, width="stretch")
+    left, middle, right = st.columns(3)
+    with left.form("bench_stooq"):
+        st.markdown("**From the Stooq zip** (offline; its *etfs* folders hold SPY, URTH, ACWI, VT, QQQ)")
+        bench_zip = st.text_input("Path to the zip", "~/Downloads/d_us_txt.zip")
+        bench_tickers = st.text_input("Tickers", "SPY URTH ACWI")
+        if st.form_submit_button("Copy from zip"):
+            try:
+                st.write(benchmarks.from_stooq_zip(bench_zip, bench_tickers.split()))
+            except Exception as error:
+                st.error(f"{type(error).__name__}: {error}")
+    with middle.form("bench_yahoo"):
+        st.markdown("**From Yahoo Finance** (internet; prices include dividends)")
+        yahoo_tickers = st.text_input("Tickers", "SPY URTH ACWI")
+        yahoo_start = st.date_input("From", date(2005, 1, 1))
+        if st.form_submit_button("Download"):
+            with st.spinner("Downloading ..."):
+                st.write(benchmarks.from_yahoo(yahoo_tickers.split(), str(yahoo_start)))
+    with right.form("bench_csv"):
+        st.markdown("**From a CSV** with columns `date, close`")
+        csv_ticker = st.text_input("Name", "MYINDEX")
+        csv_file = st.file_uploader("CSV", type="csv")
+        if st.form_submit_button("Save") and csv_file is not None:
+            try:
+                table = pd.read_csv(csv_file)
+                table.columns = [c.strip().lower() for c in table.columns]
+                benchmarks.save_benchmark(csv_ticker, table, "csv upload")
+                st.success(f"Saved {csv_ticker.upper()}.")
+            except Exception as error:
+                st.error(f"{type(error).__name__}: {error}")
 
 # --------------------------------------------------------------- explore --
 @st.cache_data(show_spinner="Loading dataset ...")

@@ -167,3 +167,32 @@ def test_advisor_does_not_trade_when_costs_are_prohibitive(experiment):
     result = advise(experiment, s, {ticker: 10, "NOT_IN_DATA": 5})
     assert not result["switch"] and result["chosen"] == "do nothing"
     assert result["unknown"] == ["NOT_IN_DATA"]
+
+
+def test_benchmark_from_stooq_zip_and_comparison(experiment, tmp_path, monkeypatch):
+    import zipfile
+
+    from stockml.data import benchmarks
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+
+    monkeypatch.setattr(benchmarks, "BENCHMARKS_DIR", tmp_path / "benchmarks")
+    # an index = the equal-weighted average of the experiment's stocks, stored like Stooq does
+    prices = pd.read_parquet(experiment / "prices.parquet")
+    close = prices.pivot(index="date", columns="ticker", values="close")
+    index = (1 + close.pct_change(fill_method=None).mean(axis=1).fillna(0)).cumprod() * 100
+    header = "<TICKER>,<PER>,<DATE>,<TIME>,<OPEN>,<HIGH>,<LOW>,<CLOSE>,<VOL>,<OPENINT>"
+    rows = [f"SPY.US,D,{d:%Y%m%d},000000,{v},{v},{v},{v},1000,0" for d, v in index.items()]
+    path = tmp_path / "d_us_txt.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("data/daily/us/nyse etfs/spy.us.txt", "\n".join([header, *rows]))
+    assert benchmarks.from_stooq_zip(path, ["SPY", "URTH"]) == {"SPY": "ok", "URTH": "not in the zip"}
+
+    cfg = PortfolioConfig(name="vs_spy", models=["reversal"], max_weight=0.3, n_factors=3, risk_window=60,
+                          rebalance_every=5, last_days=40, benchmarks=["SPY"])
+    out = run_portfolio(experiment, cfg)
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["period"]["days"] == 40 and "SPY" in summary["strategies"]
+    # the equal-weight portfolio is (almost) the index: same dates, same returns
+    row = next(r for r in summary["relative"] if r["portfolio"] == "equal_weight")
+    assert row["correlation"] > 0.99 and abs(row["beta"] - 1) < 0.05

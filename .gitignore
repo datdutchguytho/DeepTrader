@@ -8,5 +8,6 @@ __pycache__/
 # Downloaded market data and experiment outputs can be large: keep them out of git.
 data/cache/
 data/datasets/
+data/benchmarks/
 runs/
 external/

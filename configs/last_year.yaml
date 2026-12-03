@@ -1,0 +1,40 @@
+# LAST YEAR: test the models (and portfolios built from them) on the most recent 12 months,
+# against the S&P 500 or a world ETF.
+# Needs the dataset "us_top1000" with prices up to now: Data page -> Import Stooq zip, using a
+# freshly downloaded d_us_txt.zip, 1000 stocks, from 2005. Add benchmarks (SPY, URTH, ACWI) on
+# the Data page -> Benchmarks tab, then backtest on the Portfolio page with "last year".
+#
+# Splits: train 2005 -> mid-2023, validate mid-2023 -> 2025-11-30, test from December 2025.
+# The models never see the test year, and are trained on data as recent as possible.
+# Move the two dates forward when your data is newer.
+name: last_year
+
+data:
+  source: dataset
+  dataset: us_top1000
+  lookback: 20
+  train_end: "2023-06-30"
+  valid_end: "2025-11-30"
+  embargo_days: 1
+
+train:
+  epochs: 20
+  batch_size: 8          # trading days per step; each day has ~1000 stocks
+  lr: 0.0005
+  weight_decay: 0.0001
+  patience: 4
+  loss: mse
+  device: auto
+  mc_dropout_samples: 0  # 20 gives the optimiser a confidence per score (20x slower prediction)
+
+backtest:
+  top_frac: 0.1
+  cost_bps: 10
+  n_quantiles: 10
+
+models:
+  reversal: {}           # baseline: a model must beat this to be worth anything
+  lightgbm: {}
+  gru: {hidden_size: 32, dropout: 0.2}
+  cross_attention: {hidden_size: 32, dropout: 0.2}
+  garch: {}              # volatility forecasts for the probabilistic portfolio / optimiser

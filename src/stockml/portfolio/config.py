@@ -34,6 +34,9 @@ class PortfolioConfig:
     n_factors: int = opt(10, "pca: number of factors")
     risk_window: int = opt(250, "pca: trading days of history used to estimate co-movement")
     confidence: bool = opt(False, "shrink scores the model is unsure about (needs mc_dropout_samples > 0)")
+    last_days: int = opt(0, "backtest only the last N trading days of the period (252 = the last year); 0 = all")
+    benchmarks: list[str] = opt([], "index funds to compare with, e.g. SPY (S&P 500) or URTH (MSCI World); add "
+                                    "them on the Data page, Benchmarks tab")
     top_frac: float = opt(0.1, "comparison portfolios: buy the top (and short the bottom) fraction")
     extra: dict = field(default_factory=dict, metadata={"help": "free-form notes"})
 

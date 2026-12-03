@@ -63,6 +63,56 @@ def performance(daily: pd.Series) -> dict[str, float]:
     }
 
 
+def relative(portfolio: pd.Series, benchmark: pd.Series) -> dict[str, float]:
+    """How a portfolio compares with a benchmark (daily returns, same days).
+
+    * excess return: portfolio minus benchmark, per year;
+    * beta: how much the portfolio moves when the benchmark moves 1% (regression slope);
+    * alpha: return per year not explained by beta x benchmark (Jensen's alpha, no risk-free rate);
+    * tracking error: volatility of the difference; information ratio = excess / tracking error;
+    * up / down capture: average portfolio return on the benchmark's up (down) days, as a
+      share of the benchmark's: > 100% up and < 100% down is what you want.
+    """
+    both = pd.concat([portfolio, benchmark], axis=1).dropna()
+    p, b = both.iloc[:, 0], both.iloc[:, 1]
+    var = b.var()
+    beta = float(p.cov(b) / var) if var > 0 else float("nan")
+    diff = p - b
+    te = diff.std() * np.sqrt(TRADING_DAYS)
+    up, down = b > 0, b < 0
+    return {
+        "excess_return": float(diff.mean() * TRADING_DAYS),
+        "beta": beta,
+        "alpha": float((p.mean() - beta * b.mean()) * TRADING_DAYS),
+        "correlation": float(p.corr(b)),
+        "tracking_error": float(te),
+        "information_ratio": float(diff.mean() * TRADING_DAYS / te) if te > 0 else float("nan"),
+        "up_capture": float(p[up].mean() / b[up].mean()) if up.any() else float("nan"),
+        "down_capture": float(p[down].mean() / b[down].mean()) if down.any() else float("nan"),
+        "days_beating": float((diff > 0).mean()),
+    }
+
+
+def add_benchmarks(daily: pd.DataFrame, tickers: list[str]) -> list[str]:
+    """Add each benchmark's return (``<TICKER>_net`` = ``_gross``, no trading) to ``daily``."""
+    from stockml.data.benchmarks import next_day_returns
+
+    added = []
+    for ticker in tickers:
+        name = ticker.upper()
+        r = next_day_returns(name, pd.DatetimeIndex(daily["date"]))
+        missing = float(r.isna().mean())
+        if missing > 0.05:
+            raise ValueError(f"Benchmark {name} has no prices for {missing:.0%} of the backtest days "
+                             f"({daily['date'].min().date()} -> {daily['date'].max().date()}). Update it on "
+                             "the Data page.")
+        r = r.fillna(0.0).to_numpy()
+        daily[f"{name}_gross"] = daily[f"{name}_net"] = r
+        daily[f"{name}_turnover"] = daily[f"{name}_cost"] = 0.0
+        added.append(name)
+    return added
+
+
 def simple_target(signal: pd.Series, style: str, top_frac: float, which: str) -> pd.Series:
     """Weights of the comparison portfolios."""
     signal = signal.dropna()
@@ -88,6 +138,10 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # --- expected returns ----------------------------------------------------------
     print(f"Blending {', '.join(cfg.models)} ...", flush=True)
     signal = signals.blended_signal(exp_dir, cfg.models, cfg.split, cfg.confidence, cfg.smoothing_halflife)
+    if cfg.last_days > 0:
+        signal = signal.iloc[-cfg.last_days:]   # smoothing above still used the days before
+        print(f"Backtesting the last {len(signal)} trading days: {signal.index[0].date()} -> "
+              f"{signal.index[-1].date()}", flush=True)
     next_returns = signals.labels(exp_dir, cfg.models[0], cfg.split).reindex(index=signal.index)
 
     valid_signal = signals.blended_signal(exp_dir, cfg.models, "valid", cfg.confidence, cfg.smoothing_halflife)
@@ -164,6 +218,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         rows.append(row)
 
     daily = pd.DataFrame(rows).fillna({f"{n}_{c}": 0.0 for n in names for c in ("turnover", "cost")})
+    benchmarks = add_benchmarks(daily, cfg.benchmarks)
     daily.to_parquet(out / "daily.parquet")
     pd.DataFrame(holdings).to_parquet(out / "weights.parquet")
 
@@ -174,6 +229,15 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         stats["turnover_per_year"] = float(daily[f"{name}_turnover"].sum() / len(daily) * TRADING_DAYS)
         stats["cost_per_year"] = float(daily[f"{name}_cost"].sum() / len(daily) * TRADING_DAYS)
         summary["strategies"][name] = stats
+    for name in benchmarks:
+        summary["strategies"][name] = {**performance(daily[f"{name}_net"]), "gross_annual_return":
+                                        float(daily[f"{name}_net"].mean() * TRADING_DAYS),
+                                        "turnover_per_year": 0.0, "cost_per_year": 0.0}
+    summary["benchmarks"] = benchmarks
+    summary["relative"] = [{"portfolio": name, "benchmark": bench, **relative(daily[f"{name}_net"],
+                                                                             daily[f"{bench}_net"])}
+                           for bench in benchmarks for name in names]
+    summary["period"] = {"start": str(dates[0].date()), "end": str(dates[-1].date()), "days": len(dates)}
     summary["optimised"] = {
         "average_positions": float(daily["positions"].mean()),
         "predicted_volatility": float(daily["ex_ante_vol"].mean() * np.sqrt(TRADING_DAYS)),

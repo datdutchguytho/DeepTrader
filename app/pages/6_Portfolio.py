@@ -10,6 +10,7 @@ import streamlit as st
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 from stockml import jobs
 from stockml.dashboard import charts, loaders
+from stockml.data import benchmarks as bench
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, show
 from stockml.portfolio.config import PortfolioConfig
 
@@ -69,6 +70,16 @@ with tab_new:
                                     help=help_of("risk_model"))
         ic_text = c[2].text_input("IC (empty = measured)", "", help=help_of("ic"))
         confidence = c[3].checkbox("Use MC-dropout confidence", False, help=help_of("confidence"))
+        saved = bench.list_benchmarks()
+        available = saved["ticker"].tolist() if not saved.empty else []
+        c = st.columns(2)
+        benchmark_choice = c[0].multiselect("Compare with (benchmarks)", available,
+                                            default=[t for t in ("SPY", "URTH") if t in available],
+                                            help=help_of("benchmarks") + (" — none saved yet: Data page → "
+                                                                          "Benchmarks" if not available else ""))
+        periods = {"whole period": 0, "last year (252 days)": 252, "last 6 months (126 days)": 126,
+                   "last 3 months (63 days)": 63}
+        last_days = periods[c[1].selectbox("Backtest", list(periods), help=help_of("last_days"))]
         name = st.text_input("Name", f"{'_'.join(models[:3]) or 'portfolio'}_{style}")
         submitted = st.form_submit_button("▶ Run backtest", type="primary")
 
@@ -88,6 +99,10 @@ with tab_new:
                 args += ["--ic", ic_text.strip()]
             if confidence:
                 args.append("--confidence")
+            if benchmark_choice:
+                args += ["--benchmarks", *benchmark_choice]
+            if last_days:
+                args += ["--last-days", str(last_days)]
             jobs.launch(args, out / "run.log")
             st.session_state["portfolio"] = name
             st.success(f"Backtest **{name}** started. Progress and results are on the **Results** tab.")
@@ -148,6 +163,29 @@ with tab_results:
                                                                 "portfolio (buying and selling count separately)."),
         "cost_per_year": st.column_config.NumberColumn("Costs / year", format="percent"),
     })
+    if summary.get("relative"):
+        st.markdown(f"**Against the benchmarks** ({summary['period']['start']} → {summary['period']['end']}, "
+                    f"{summary['period']['days']} trading days, after costs)")
+        rel = pd.DataFrame(summary["relative"])
+        st.dataframe(rel, hide_index=True, width="stretch", column_config={
+            "excess_return": st.column_config.NumberColumn("Excess return / year", format="percent"),
+            "beta": st.column_config.NumberColumn("Beta", format="%.2f",
+                                                  help="1 = moves like the benchmark; 0 = unrelated"),
+            "alpha": st.column_config.NumberColumn("Alpha / year", format="percent",
+                                                   help="return not explained by beta x benchmark"),
+            "correlation": st.column_config.NumberColumn("Correlation", format="%.2f"),
+            "tracking_error": st.column_config.NumberColumn("Tracking error", format="percent"),
+            "information_ratio": st.column_config.NumberColumn("Information ratio", format="%.2f",
+                                                               help="excess return / tracking error"),
+            "up_capture": st.column_config.NumberColumn("Up capture", format="percent"),
+            "down_capture": st.column_config.NumberColumn("Down capture", format="percent"),
+            "days_beating": st.column_config.NumberColumn("Days ahead", format="percent"),
+        })
+        if config["style"] == "long_short":
+            st.caption("A long-short portfolio is market-neutral by design (beta ≈ 0), so it is not meant to "
+                       "track an index; compare its Sharpe ratio and alpha rather than its return.")
+        st.caption("One year is a short test: a difference of a few percent a year between two portfolios with "
+                   "~15% volatility is well within luck.")
     extra = summary["optimised"]
     c = st.columns(3)
     c[0].metric("Average positions", f"{extra['average_positions']:.0f}")
