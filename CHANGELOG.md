@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.2 (2026-12-03)
+
+* **Deflated Sharpe ratio and trial counting** (Strategy Backtest): every backtest logs its
+  portfolios as trials (`portfolios/_trials.jsonl`; reruns of the same settings don't count
+  twice, deleting a backtest doesn't remove them, older backtests are added automatically).
+  The Results table shows the *chance of real skill* (probabilistic Sharpe ratio, corrects
+  for few days, skew and fat tails) and the same *after all trials* (deflated Sharpe ratio),
+  the Sharpe reachable by luck from that many tries, and the list of trials.
+  Results page: the best IC t-stat expected by luck from the number of models compared.
+  `stockml.portfolio.overfitting`, documented in docs/portfolio.md.
+
 ## 0.5.1 (2026-12-03)
 
 * **Your currency** (Trade Advisor and Strategy Backtest; `home_currency`, `stock_currency`,

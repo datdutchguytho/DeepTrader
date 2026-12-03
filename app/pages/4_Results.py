@@ -44,6 +44,12 @@ board = board[board["Model"].isin(models)]
 # ------------------------------------------------------------- ranking quality --
 st.header("1 · Ranking quality")
 st.dataframe(board, hide_index=True, width="stretch")
+if len(board) > 1:
+    from stockml.portfolio.overfitting import expected_best_tstat
+    n_all = len(loaders.leaderboard(exp_dir, split))
+    st.caption(f"**{n_all} models compared.** With that many, the best rank-IC t-stat expected from models with "
+               f"no skill at all is about **{expected_best_tstat(n_all):.1f}**: picking the best model is itself a "
+               "test. A winner well above that, and positive in most walk-forward periods, is more convincing.")
 if split == "walk_forward":
     folds = loaders.walk_forward_folds(exp_dir, models)
     if not folds.empty:

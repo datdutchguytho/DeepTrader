@@ -190,7 +190,36 @@ python -m stockml.portfolio --help        # every setting
 Choose settings on `--split valid`, then run `test` **once**. Each extra test run spends
 some of the test period's credibility (see Evaluation → protocol).
 
+### Deflated Sharpe ratio: counting the tries
+
+Try enough portfolios and one will look good by luck. Every finished backtest writes its
+portfolios (the blend, each model alone, top, equal weight) to `portfolios/_trials.jsonl`;
+the same settings run again are not a new trial, and deleting a backtest does not remove
+its trials. The Results table then shows two chances (Bailey & López de Prado, 2014):
+
+* **Chance of real skill**, the probabilistic Sharpe ratio: the probability that the true
+  Sharpe ratio is above 0, given the measured one $\widehat{SR}$ (per day), the number of
+  days $T$, the skewness $\gamma_3$ and kurtosis $\gamma_4$ of the daily returns:
+
+  $$\text{PSR}(SR^*) = \Phi\!\left(\frac{(\widehat{SR}-SR^*)\sqrt{T-1}}
+  {\sqrt{1-\gamma_3\widehat{SR}+\tfrac{\gamma_4-1}{4}\widehat{SR}^2}}\right),\quad SR^*=0.$$
+
+* **… after all trials**, the deflated Sharpe ratio: the same, against the best Sharpe you
+  would expect from $N$ tries with no skill at all,
+
+  $$SR^* = \sqrt{V}\left((1-\gamma)\,\Phi^{-1}\!\left(1-\tfrac1N\right)
+  + \gamma\,\Phi^{-1}\!\left(1-\tfrac1{Ne}\right)\right),$$
+
+  with $V$ the variance of the trials' Sharpe ratios on the same period and
+  $\gamma\approx0.5772$. Above 95% is hard to explain by luck.
+
+The Results page (models) applies the same idea to choosing a model: with $N$ models the best
+rank-IC t-statistic expected by luck alone is $SR^*$ with $V = 1$ (about 1.5 for 9 models,
+2.2 for 50).
+
 ## References
+
+* Bailey, D. H. & López de Prado, M. (2014). The deflated Sharpe ratio: correcting for selection bias, backtest overfitting and non-normality. *Journal of Portfolio Management* 40(5).
 
 * Grinold, R., Kahn, R. (2000). *Active Portfolio Management*, 2nd ed. McGraw-Hill.
 * Ledoit, O., Wolf, M. (2004). Honey, I shrunk the sample covariance matrix. *J. Portfolio Management* 30.

@@ -350,6 +350,10 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         "average_cash": float(daily["cash_share"].mean()),
         "cash_rate": {"mode": cfg.cash_interest, "min": float(rates.min()), "max": float(rates.max())},
     }
+    from stockml.portfolio import overfitting
+    traded = [n for n in names if f"{n}_net" in daily]
+    overfitting.record_trials(exp_dir, cfg.to_dict(), daily, traded)
+    summary["deflated"] = overfitting.deflate_backtest(exp_dir, cfg.to_dict(), daily, traded)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     write_progress(out, "done", progress.total, progress.total, time.time() - progress.started)
     o = summary["optimised"]

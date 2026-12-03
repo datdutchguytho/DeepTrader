@@ -16,6 +16,7 @@ from stockml.data import benchmarks as bench
 from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
 from stockml.portfolio.backtest import write_progress
+from stockml.portfolio import overfitting
 from stockml.portfolio.config import PortfolioConfig
 from stockml.portfolio.rates import BROKERS
 
@@ -364,9 +365,17 @@ with tab_results:
 
     # ---------------------------------------------------------------- tables --
     ic_single = summary.get("ic_single", {})
+    # Deflated Sharpe: recomputed with every trial so far on this period (later trials count too)
+    tried = overfitting.trials(exp_dir, config.get("split"))
+    deflated = {n: overfitting.deflated_sharpe(daily[f"{n}_net"], tried["sr"].to_numpy())
+                for n in shown if n not in benchmarks}
     rows = []
     for n in shown:
-        stats = strategies[n]
+        stats = {}
+        for key, value in strategies[n].items():            # the chances right after the Sharpe ratio
+            stats[key] = value
+            if key == "sharpe":
+                stats["psr"], stats["dsr"] = deflated.get(n, {}).get("psr"), deflated.get(n, {}).get("dsr")
         ic = ic_single.get(n, {}) if n in singles else (
             {"next_day": summary["ic_validation"], "holding_period": summary["ic_used"]} if n == "blend" else {})
         rows.append({"Portfolio": describe.get(n, f"{n} alone" if n in singles else n),
@@ -378,6 +387,15 @@ with tab_results:
         "gross_annual_return": st.column_config.NumberColumn("Return / year (before costs)", format="percent"),
         "annual_volatility": st.column_config.NumberColumn("Volatility", format="percent"),
         "sharpe": st.column_config.NumberColumn("Sharpe (net)", format="%.2f"),
+        "psr": st.column_config.ProgressColumn(
+            "Chance of real skill", format="percent", min_value=0.0, max_value=1.0,
+            help="Probabilistic Sharpe ratio: chance that the true Sharpe is above 0, given the number of days "
+                 "and how skewed and fat-tailed the returns are."),
+        "dsr": st.column_config.ProgressColumn(
+            "… after all trials", format="percent", min_value=0.0, max_value=1.0,
+            help="Deflated Sharpe ratio: the same chance, but against the best Sharpe you'd expect by luck from "
+                 "all the portfolios tried on this period (every backtest, every model alone, top, equal "
+                 "weight). Above 95%: hard to explain by luck."),
         "max_drawdown": st.column_config.NumberColumn("Max drawdown", format="percent"),
         "total_return": st.column_config.NumberColumn("Total return", format="percent"),
         "turnover_per_year": st.column_config.NumberColumn("Turnover / year", format="%.1fx",
@@ -390,6 +408,19 @@ with tab_results:
         "ic_hold": st.column_config.NumberColumn("IC over holding period (valid)", format="%.4f",
                                                  help="what the Trade Advisor uses for expected returns"),
     })
+    if deflated:
+        n_trials = max(len(tried), 1)
+        luck = overfitting.expected_max_sharpe(n_trials, float(tried["sr"].var(ddof=1)) if len(tried) > 2 else
+                                                1.0 / max(len(daily), 2)) * 252 ** 0.5
+        st.caption(f"**{n_trials} portfolio(s) tried on the {config.get('split')} period** so far (deleting a "
+                   f"backtest doesn't remove them). The best of that many without any skill would reach a Sharpe "
+                   f"of about **{luck:.2f}** by luck alone; *… after all trials* is the chance of beating that. "
+                   "Tune on the validation period and test once, so the test period's count stays low.")
+        with st.expander(f"Trials on this period ({n_trials})"):
+            st.dataframe(tried.assign(sharpe=tried["sr"] * 252 ** 0.5)[
+                ["time", "backtest", "portfolio", "start", "end", "sharpe", "days"]].replace({"optimised": "blend"}),
+                hide_index=True, width="stretch",
+                column_config={"sharpe": st.column_config.NumberColumn("Sharpe (net, annual)", format="%.2f")})
     if singles:
         st.caption("A blend that beats each of its parts means the models help each other; a model that does "
                    "better alone may be diluting the blend, or may just have been lucky in this period.")

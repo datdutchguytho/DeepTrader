@@ -406,3 +406,42 @@ def test_money_in_your_own_currency(experiment, tmp_path, monkeypatch):
     assert np.allclose(eur["SPY_net"], expected)
     assert np.allclose(eur["IWDA.AS_net"], usd["IWDA.AS_net"])
     assert not np.allclose(eur["equal_weight_net"], usd["equal_weight_net"])
+
+
+def test_deflated_sharpe_and_trial_counting(experiment, tmp_path):
+    import shutil
+
+    from stockml.portfolio import overfitting
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+
+    rng = np.random.default_rng(0)
+    # a strategy with real skill (Sharpe ~2.4 a year over 4 years) is very likely real on its own ...
+    skilled = rng.normal(0.15 / 100, 1 / 100, 1000)
+    alone = overfitting.deflated_sharpe(skilled, [overfitting.sharpe_moments(skilled)["sr"]])
+    assert alone["psr"] > 0.95 and alone["trials"] == 1
+    # ... but less so as the best of 200 tries whose Sharpe ratios spread widely
+    tries = rng.normal(0, 0.05, 200)
+    deflated = overfitting.deflated_sharpe(skilled, tries)
+    assert deflated["dsr"] < alone["psr"] and deflated["trials"] == 200 and deflated["luck_sharpe"] > 1
+    # the expected best of N with no skill grows with N; one trial: no luck threshold
+    assert overfitting.expected_max_sharpe(1, 1.0) == 0
+    assert 0 < overfitting.expected_best_tstat(5) < overfitting.expected_best_tstat(50) < 3
+    # fat left tails make a Sharpe ratio less reliable
+    assert overfitting.probabilistic_sharpe(0.05, 500, skew=-2, kurt=10) < overfitting.probabilistic_sharpe(0.05, 500)
+
+    # every backtest adds its portfolios to the trial log; the same settings again is not a new trial
+    exp = tmp_path / "exp"
+    shutil.copytree(experiment, exp, ignore=shutil.ignore_patterns("portfolios"))
+    cfg = PortfolioConfig(name="a", models=["reversal"], max_weight=0.3, rebalance_every=5, last_days=40)
+    run_portfolio(exp, cfg)
+    first = overfitting.trials(exp, "test")
+    assert set(first["portfolio"]) == {"optimised", "top", "equal_weight"}
+    run_portfolio(exp, cfg)                                    # rerun: same trials
+    assert len(overfitting.trials(exp, "test")) == len(first)
+    out = run_portfolio(exp, PortfolioConfig(name="b", models=["reversal"], max_weight=0.2, rebalance_every=5,
+                                             last_days=40))
+    assert len(overfitting.trials(exp, "test")) == len(first) + 1     # only the blend changed
+    assert overfitting.trials(exp, "valid").empty
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["deflated"]["optimised"]["trials"] == len(first) + 1
