@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-03)
+
+* **Walk-forward testing** (`data.walk_forward_folds`): every model is also retrained on
+  earlier periods with a growing training window and tested on the period after each; all
+  test periods are scored as one long out-of-sample test. Results page: period
+  *walk-forward*, rank IC per test period, fold details. Monitor: fold k/K and progress over
+  all folds. Market features are re-standardised per fold. Checks warn when folds don't fit
+  and about the training time. See docs/walk_forward.md.
+
 ## 0.4.2 (2026-12-03)
 
 * The outlook takes volatility, fat tails and co-movement from a distribution model (GARCH by

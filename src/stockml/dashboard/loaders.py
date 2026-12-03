@@ -74,9 +74,13 @@ def run_status(exp_dir: Path) -> pd.DataFrame:
             status["state"] = "not run" if status["state"] == "waiting" else experiment["stage"]
         epoch = f"{status['epoch']}/{status['epochs']}" if status.get("epoch") else ""
         batch = f"{status['batch']}/{status['batches']}" if status.get("batch") else ""
+        progress = status.get("progress", 0.0) or 0.0
+        if status.get("folds"):          # walk-forward: progress over all folds
+            progress = (status["fold"] - 1 + progress) / status["folds"]
+            epoch = f"fold {status['fold']}/{status['folds']}" + (f" · {epoch}" if epoch else "")
         rows.append({
             "model": model, "state": status.get("state", "?"),
-            "progress": status.get("progress", 0.0) or 0.0,
+            "progress": progress,
             "epoch": epoch, "batch": batch,
             "train loss": status.get("train_loss"),
             "valid rank IC": status.get("valid_rank_ic"),
@@ -105,7 +109,7 @@ def leaderboard(exp_dir: Path, split: str = "test") -> pd.DataFrame:
     for model in model_runs(exp_dir):
         summary = read_json(exp_dir / model / "summary.json")
         if summary and split in summary:
-            values = summary[split]
+            values = summary[split]["combined"] if split == "walk_forward" else summary[split]
             rows.append({"Model": model, **{label: values.get(key, np.nan) for key, label in columns.items()},
                          "Train time": format_duration(summary.get("train_seconds"))})
     frame = pd.DataFrame(rows)
@@ -146,3 +150,17 @@ def list_portfolios(exp_dir: Path) -> list[str]:
         return []
     folders = [p for p in root.iterdir() if (p / "config.json").exists()]
     return [p.name for p in sorted(folders, key=lambda p: p.stat().st_mtime, reverse=True)]
+
+
+def walk_forward_folds(exp_dir: Path, models: list[str]) -> pd.DataFrame:
+    """One row per model and walk-forward fold: test period and its scores."""
+    rows = []
+    for model in models:
+        summary = read_json(exp_dir / model / "summary.json", {}) or {}
+        for fold in (summary.get("walk_forward") or {}).get("folds", []):
+            rows.append({"model": model, **fold})
+    return pd.DataFrame(rows)
+
+
+def has_walk_forward(exp_dir: Path) -> bool:
+    return any((exp_dir / m / "walk_forward_daily_ic.parquet").exists() for m in model_runs(exp_dir))

@@ -54,6 +54,7 @@ class MarketData:
     metadata: dict = field(default_factory=dict)
     stock_vol: np.ndarray | None = None      # (T, N) recent volatility, known at the close of day t
     feature_mask: np.ndarray | None = None   # (T, N) True where the stock has features (label or not)
+    market_raw: np.ndarray | None = None     # market features before standardising (walk-forward refits)
 
     @property
     def n_stocks(self) -> int:
@@ -135,14 +136,16 @@ def recent_volatility(close: pd.DataFrame, window: int = 20, floor: float = 0.00
     return np.maximum(vol.to_numpy(), floor).astype(np.float32)
 
 
-def make_splits(data: MarketData, cfg: DataConfig) -> dict[str, np.ndarray]:
-    """Chronological train / valid / test split with an embargo between them.
-
-    A day is usable when it has a full lookback window with features (60 days are
-    needed for the slowest feature) and at least two stocks with a label.
-    """
+def usable_days(data: MarketData) -> np.ndarray:
+    """Days with a full lookback window with features (60 days are needed for the slowest
+    feature) and at least two stocks with a label."""
     warmup = 60 + data.lookback
-    usable = np.where((data.mask.sum(axis=1) >= 2) & (np.arange(len(data.dates)) >= warmup))[0]
+    return np.where((data.mask.sum(axis=1) >= 2) & (np.arange(len(data.dates)) >= warmup))[0]
+
+
+def make_splits(data: MarketData, cfg: DataConfig) -> dict[str, np.ndarray]:
+    """Chronological train / valid / test split with an embargo between them (see usable_days)."""
+    usable = usable_days(data)
     if len(usable) < 50:
         raise ValueError("Not enough usable days. Use a longer date range or a shorter lookback.")
 
@@ -180,7 +183,9 @@ def live_view(data: MarketData) -> MarketData:
 
 def _standardise_market_features(data: MarketData) -> None:
     """Z-score market features using statistics from the training period only."""
-    train = data.market_features[data.splits["train"]]
+    if data.market_raw is None:
+        data.market_raw = data.market_features
+    train = data.market_raw[data.splits["train"]]
     mean, std = np.nanmean(train, axis=0), np.nanstd(train, axis=0)
-    z = (data.market_features - mean) / np.where(std > 1e-12, std, 1.0)
+    z = (data.market_raw - mean) / np.where(std > 1e-12, std, 1.0)
     data.market_features = np.nan_to_num(np.clip(z, -5, 5)).astype(np.float32)

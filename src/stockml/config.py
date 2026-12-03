@@ -63,6 +63,10 @@ class DataConfig:
     train_end: str | None = opt(None, "last training date, e.g. 2019-12-31 (overrides the fractions)")
     valid_end: str | None = opt(None, "last validation date; the test period starts after it")
     embargo_days: int = opt(1, "days dropped between periods so a label never reaches into the next period")
+    walk_forward_folds: int = opt(1, "1 = one train / validation / test split. N > 1 = walk-forward: each "
+                                     "model is also retrained on N-1 earlier periods (growing training "
+                                     "window), each tested on the period after it; all test periods together "
+                                     "are scored as one long out-of-sample test. Takes N times as long.")
     synthetic: SyntheticConfig = field(default_factory=SyntheticConfig,
                                        metadata={"help": "settings for source: synthetic"})
 

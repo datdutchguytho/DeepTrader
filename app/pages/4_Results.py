@@ -14,12 +14,23 @@ if exp_dir is None:
     st.stop()
 
 models = pick_models(exp_dir)
-split = st.sidebar.radio("Period", ["test", "valid"], format_func=lambda s: {"test": "test (out-of-sample)",
-                                                                              "valid": "validation"}[s])
+periods = {"test": "test (out-of-sample)", "valid": "validation"}
+if loaders.has_walk_forward(exp_dir):
+    periods = {"walk_forward": "walk-forward (all test periods)", **periods}
+split = st.sidebar.radio("Period", list(periods), format_func=periods.get,
+                         help="Walk-forward: every model was retrained on earlier periods and tested on the "
+                              "period after each; together one long out-of-sample test (Docs → Walk-forward).")
 window = st.sidebar.slider("Rolling window (days)", 20, 250, 60, step=10)
 if not models:
     st.info("No finished models selected.")
     st.stop()
+
+
+if split == "walk_forward":
+    missing = [m for m in models if not (exp_dir / m / "walk_forward_daily_ic.parquet").exists()]
+    if missing:
+        st.caption(f"Not tested walk-forward (left out): {', '.join(missing)}")
+    models = [m for m in models if m not in missing]
 
 
 def load(table: str) -> dict[str, pd.DataFrame]:
@@ -33,6 +44,23 @@ board = board[board["Model"].isin(models)]
 # ------------------------------------------------------------- ranking quality --
 st.header("1 · Ranking quality")
 st.dataframe(board, hide_index=True, width="stretch")
+if split == "walk_forward":
+    folds = loaders.walk_forward_folds(exp_dir, models)
+    if not folds.empty:
+        st.markdown("**Skill per test period** (each fold trained only on the days before it)")
+        show(charts.fold_ic(folds))
+        positive = folds.groupby("model")["rank_ic"].apply(lambda s: f"{(s > 0).sum()}/{len(s)}")
+        st.caption("Periods with a positive rank IC: " + ", ".join(f"{m} {v}" for m, v in positive.items())
+                   + ". A model that only works in one period probably got lucky there.")
+        with st.expander("Folds in detail"):
+            st.dataframe(folds, hide_index=True, width="stretch", column_config={
+                "rank_ic": st.column_config.NumberColumn("Rank IC", format="%+.4f"),
+                "rank_ic_tstat": st.column_config.NumberColumn("t-stat", format="%.1f"),
+                "ic": st.column_config.NumberColumn("IC", format="%+.4f"),
+                "hit_rate": st.column_config.NumberColumn("Hit rate", format="%.3f"),
+                "long_short_net_sharpe": st.column_config.NumberColumn("L/S Sharpe (net)", format="%.2f"),
+                "long_short_net_annual_return": st.column_config.NumberColumn("L/S return (net)",
+                                                                              format="percent")})
 left, right = st.columns(2)
 with left:
     show(charts.ic_leaderboard(board, daily))
@@ -81,8 +109,11 @@ with right:
     show(charts.quantile_wealth(quantiles[model], model))
 show(charts.monthly_heatmap(daily[model]["rank_ic"], model))
 
-predictions = frame(exp_dir / model / "predictions.parquet")
-predictions = predictions[predictions["split"] == split]
+if split == "walk_forward":
+    predictions = frame(exp_dir / model / "walk_forward_predictions.parquet")
+else:
+    predictions = frame(exp_dir / model / "predictions.parquet")
+    predictions = predictions[predictions["split"] == split]
 left, right = st.columns(2)
 with left:
     show(charts.score_scatter(predictions, model))

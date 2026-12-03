@@ -116,6 +116,17 @@ def check(cfg: ExperimentConfig, n_stocks: int | None, n_days: int | None) -> li
             out.append(Advice("tip", "training", f"A lookback of {d.lookback} days makes recurrent and attention "
                               "models slow; most of the daily signal is in the last 10-20 days.",
                               fix={"data": {"lookback": 20}}))
+        if d.walk_forward_folds > 1 and test_days:
+            fit = 1 + max(int((usable - (valid_days or 0) - test_days - 120) // test_days), 0)
+            if fit < d.walk_forward_folds:
+                out.append(Advice("warning", "data",
+                                  f"Only {fit} of {d.walk_forward_folds} walk-forward folds fit (every earlier "
+                                  f"fold moves the ~{test_days}-day test window back and needs 120 training "
+                                  "days); the rest are skipped.", fix={"data": {"walk_forward_folds": max(fit, 1)}}))
+    if d.walk_forward_folds > 1 and neural:
+        out.append(Advice("tip", "training", f"Walk-forward with {d.walk_forward_folds} folds trains every "
+                          f"neural network {d.walk_forward_folds} times: expect about {d.walk_forward_folds}x "
+                          "the training time."))
     if d.embargo_days < 1:
         out.append(Advice("warning", "data", "embargo_days = 0: the last training label is the first validation "
                           "day's return, a small look-ahead. Use at least 1.", fix={"data": {"embargo_days": 1}}))

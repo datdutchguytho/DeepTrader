@@ -42,7 +42,8 @@ from stockml.evaluation import evaluate, predictions_frame
 from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
 from stockml.models import build_predictor
 from stockml.models.registry import NEURAL_NETS
-from stockml.training.run_logger import SKIP_FILE, RunLogger
+from stockml import walk_forward
+from stockml.training.run_logger import FINISH_FILE, SKIP_FILE, RunLogger
 
 
 def save_experiment_info(exp_dir: Path, cfg: ExperimentConfig, data: MarketData) -> None:
@@ -70,8 +71,12 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
     logger.status("starting")
     started = time.time()
     try:
+        folds, notes = walk_forward.make_folds(data, cfg.data.walk_forward_folds, cfg.data.embargo_days)
+        for note in notes:
+            print(f"  {name}: walk-forward: {note}", flush=True)
+        earlier = run_earlier_folds(name, params, train, cfg, data, folds[:-1], logger)
         predictor = build_predictor(name, params, train)
-        logger.status("training", progress=0.0)
+        logger.status("training", progress=0.0, **({"fold": len(folds), "folds": len(folds)} if earlier else {}))
         predictor.fit(data, logger)
 
         logger.status("evaluating")
@@ -103,6 +108,10 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
         frames += save_live_forecast(predictor, data, logger)
         logger.save_frame("predictions.parquet", pd.concat(frames, ignore_index=True))
         logger.save_arrays("insights.npz", predictor.insights())
+        if earlier:
+            summaries["walk_forward"] = score_walk_forward(
+                data, folds, [*earlier["scores"], predictor.predict(data, "test")],
+                [*earlier["summaries"], summaries["test"]], cfg, logger, notes)
         logger.save_json("summary.json", {**summaries, "train_seconds": time.time() - started})
         logger.status("done", progress=1.0)
 
@@ -118,6 +127,61 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
     except Exception as error:  # report, so the dashboard can show it
         logger.status("failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
         print(f"  {name:22s} FAILED: {type(error).__name__}: {error}", flush=True)
+
+
+class FoldLogger(RunLogger):
+    """Training logs of an earlier walk-forward fold go to ``<model>/folds/<k>/``; its status
+    is shown on the model's own status (with the fold number), and "Finish now" on the
+    Monitor page ends this fold's training (the next fold starts normally)."""
+
+    def __init__(self, parent: RunLogger, fold: int, folds: int):
+        super().__init__(parent.dir / "folds" / str(fold))
+        self.parent, self.fold, self.folds = parent, fold, folds
+
+    def finish_requested(self) -> bool:
+        return self.parent.finish_requested()
+
+    def status(self, state: str, **extra) -> None:
+        super().status(state, **extra)
+        self.parent.status(state, **extra, fold=self.fold, folds=self.folds)
+
+
+def run_earlier_folds(name: str, params: dict, train, cfg: ExperimentConfig, data: MarketData,
+                      folds: list, logger: RunLogger) -> dict | None:
+    """Train and test the model on every walk-forward fold except the last (the ordinary split)."""
+    if not folds:
+        return None
+    scores, summaries = [], []
+    total = len(folds) + 1
+    for fold in folds:
+        info = fold.describe(data)
+        print(f"  {name}: fold {fold.number}/{total}, train {info['train_start']} .. , test "
+              f"{info['test_start']} .. {info['test_end']}", flush=True)
+        view = walk_forward.fold_view(data, fold)
+        fold_logger = FoldLogger(logger, fold.number, total)
+        predictor = build_predictor(name, params, train)
+        fold_logger.status("training", progress=0.0)
+        predictor.fit(view, fold_logger)
+        (logger.dir / FINISH_FILE).unlink(missing_ok=True)       # "Finish now" ended this fold only
+        s = predictor.predict(view, "test")
+        scores.append(s)
+        summaries.append(evaluate(s, view, "test", cfg.backtest)["summary"])
+        print(f"    rank IC {summaries[-1].get('rank_ic', np.nan):+.4f}", flush=True)
+    return {"scores": scores, "summaries": summaries}
+
+
+def score_walk_forward(data: MarketData, folds: list, scores: list, summaries: list, cfg: ExperimentConfig,
+                       logger: RunLogger, notes: list[str]) -> dict:
+    """All folds' test days scored as one out-of-sample test; tables saved as walk_forward_*."""
+    view, stacked = walk_forward.combine(data, folds, scores)
+    result = evaluate(stacked, view, "walk_forward", cfg.backtest)
+    for table in ("daily_ic", "backtest", "quantiles", "stock_ic"):
+        logger.save_frame(f"walk_forward_{table}.parquet", result[table])
+    logger.save_frame("walk_forward_predictions.parquet", walk_forward.predictions(data, folds, scores))
+    combined = result["summary"]
+    print(f"    walk-forward ({len(folds)} folds, {combined.get('n_days', 0)} test days): rank IC "
+          f"{combined.get('rank_ic', np.nan):+.4f} (t={combined.get('rank_ic_tstat', np.nan):+.1f})", flush=True)
+    return {"combined": combined, "folds": walk_forward.fold_table(data, folds, summaries), "notes": notes}
 
 
 def save_live_forecast(predictor, data: MarketData, logger) -> list[pd.DataFrame]:

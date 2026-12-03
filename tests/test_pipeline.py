@@ -333,3 +333,32 @@ def test_per_model_training_settings(tmp_path):
     merged = model_settings.apply({"master": {"dropout": 0.2, "train": {"lr": 1e-4}}, "gru": {}}, saved)
     assert merged["master"] == {"dropout": 0.2, "d_model": 32, "train": {"lr": 1e-4, "batch_size": 2}}
     assert merged["gru"] == {}
+
+
+def test_walk_forward_folds_never_look_ahead(tmp_path):
+    import json
+
+    from stockml.config import config_from_dict
+    from stockml.data.dataset import build_market_data
+    from stockml.run import run_model
+    from stockml.walk_forward import make_folds
+
+    cfg = config_from_dict({"data": {"source": "synthetic", "lookback": 10, "walk_forward_folds": 3,
+                                     "synthetic": {"n_stocks": 15, "n_days": 900}},
+                            "models": {"reversal": {}}})
+    data = build_market_data(cfg.data)
+    folds, notes = make_folds(data, 3, embargo=1)
+    assert len(folds) == 3 and not notes
+    assert np.array_equal(folds[-1].splits["test"], data.splits["test"])          # last = ordinary split
+    for fold in folds:
+        s = fold.splits
+        assert s["train"].max() < s["valid"].min() <= s["valid"].max() < s["test"].min()
+    tests = np.concatenate([f.splits["test"] for f in folds])
+    assert np.all(np.diff(tests) > 0)                                             # consecutive, no overlap
+    assert len(make_folds(data, 50)[0]) < 50 and make_folds(data, 50)[1]          # too many: dropped, noted
+
+    run_model("reversal", {}, cfg, data, tmp_path)
+    summary = json.loads((tmp_path / "reversal" / "summary.json").read_text())
+    wf = summary["walk_forward"]
+    assert len(wf["folds"]) == 3 and wf["combined"]["n_days"] > summary["test"]["n_days"]
+    assert wf["folds"][-1]["rank_ic"] == pytest.approx(summary["test"]["rank_ic"])

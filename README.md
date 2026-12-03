@@ -35,7 +35,9 @@ The dashboard is a workflow:
 4. **Monitor**: opens automatically. Shows the stage (loading data / training / done),
    overall progress, a per-model table with epoch, batch, losses, validation rank IC
    and time left, live curves, the program's log, and a **Stop** button.
-5. **Results** and **Model Insights**: compare the models.
+5. **Results** and **Model Insights**: compare the models. With `walk_forward_folds` set,
+   each model is also retrained on earlier periods and judged on several test periods
+   ([docs/walk_forward.md](docs/walk_forward.md)).
 
 The same from a terminal:
 

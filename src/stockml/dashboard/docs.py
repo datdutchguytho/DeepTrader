@@ -24,6 +24,7 @@ DOCUMENTS: list[tuple[str, str, str]] = [
     ("Using the lab", "Data", "docs/data.md"),
     ("Using the lab", "Config files & settings", "docs/configs.md"),
     ("Using the lab", "Evaluation", "docs/evaluation.md"),
+    ("Using the lab", "Walk-forward testing", "docs/walk_forward.md"),
     ("Using the lab", "Strategy Backtest", "docs/portfolio.md"),
     ("Using the lab", "Trade Advisor", "docs/optimiser.md"),
     ("The maths", "Scores, ranks and blends", "docs/scores.md"),

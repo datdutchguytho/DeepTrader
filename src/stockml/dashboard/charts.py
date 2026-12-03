@@ -650,3 +650,19 @@ def profit_chance(day: np.ndarray, pnl: dict[str, np.ndarray]) -> go.Figure:
                  yaxis_title="chance of profit", unified=True, yaxis_tickformat=".0%")
     fig.update_yaxes(range=[0, 1])
     return fig
+
+
+def fold_ic(folds: pd.DataFrame) -> go.Figure:
+    """Rank IC of every model in every walk-forward test period (grouped bars)."""
+    fig = go.Figure()
+    labels = folds.drop_duplicates("fold").set_index("fold").apply(
+        lambda r: f"{r['test_start'][:7]} → {r['test_end'][:7]}", axis=1)
+    for model, part in folds.groupby("model", sort=False):
+        fig.add_trace(go.Bar(x=[labels[f] for f in part["fold"]], y=part["rank_ic"], name=model,
+                             marker_color=model_color(model), marker_line_width=0,
+                             customdata=part["rank_ic_tstat"],
+                             hovertemplate="%{x}: %{y:+.4f} (t %{customdata:.1f})<extra>" + model + "</extra>"))
+    fig.add_hline(y=0, line=dict(color=GREYS[0], width=1))
+    fig = layout(fig, "Rank IC per walk-forward test period", xaxis_title="test period", yaxis_title="rank IC")
+    fig.update_layout(barmode="group", bargap=0.2)
+    return fig

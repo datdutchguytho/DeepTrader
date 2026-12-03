@@ -106,7 +106,8 @@ with st.expander("How the days are split into train / validation / test", expand
                 "and are scored on the **test** period, which they never see during training. Either give "
                 "fractions, or fixed end dates (which override the fractions).")
     c = st.columns(3)
-    for i, name in enumerate(["lookback", "train_frac", "valid_frac", "train_end", "valid_end", "embargo_days"]):
+    for i, name in enumerate(["lookback", "train_frac", "valid_frac", "train_end", "valid_end", "embargo_days",
+                              "walk_forward_folds"]):
         data_values[name] = setting(base.data, DataConfig, name, column=c[i % 3])
 
 # --------------------------------------------------------------- 3. models --
