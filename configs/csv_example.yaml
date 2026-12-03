@@ -1,0 +1,19 @@
+# Your own data: a CSV with columns date,ticker,open,high,low,close,volume
+# (one row per stock per day, prices adjusted for splits/dividends).
+name: my_data
+
+data:
+  source: csv
+  csv_path: data/my_prices.csv
+  lookback: 20
+  train_frac: 0.6
+  valid_frac: 0.2
+
+models:
+  historical_mean: {}
+  reversal: {}
+  lightgbm: {}
+  gru: {}
+  master: {}
+  cross_attention: {}
+  cross_attention_off: {}

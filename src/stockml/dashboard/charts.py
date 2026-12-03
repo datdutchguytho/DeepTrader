@@ -1,0 +1,308 @@
+"""Plotly figures for the dashboard. Each function takes plain DataFrames and
+returns a figure, so they can also be used in notebooks.
+
+Colour rules (kept consistent on every page):
+* each model always has the same colour, whatever is selected (colour follows the
+  entity, not its rank); baselines are greys with dashed lines;
+* magnitudes (attention, importance) use one blue ramp, light -> dark;
+* signed values (correlations, IC) use blue <-> red around a grey zero.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+# Validated categorical palette, in fixed order.
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+GREYS = ["#4d4d4d", "#7a7a7a", "#a3a3a3", "#c4c4c4"]
+SEQUENTIAL = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
+DIVERGING = [[0.0, "#1757ac"], [0.25, "#84b9f3"], [0.5, "#efefef"], [0.75, "#f29a9a"], [1.0, "#b42324"]]
+
+MODEL_COLORS = {
+    "lightgbm": SERIES[0], "lstm": SERIES[1], "gru": SERIES[2], "itransformer": SERIES[3],
+    "dtml": SERIES[4], "master": SERIES[5], "cross_attention": SERIES[6], "cross_attention_off": SERIES[7],
+    "random": GREYS[3], "historical_mean": GREYS[2], "momentum": GREYS[1], "reversal": GREYS[0],
+    "chronos": "#2b2b2b", "kronos": "#5c3d99", "market": "#191919",
+}
+BASELINES = {"random", "historical_mean", "momentum", "reversal", "market"}
+
+
+def model_color(model: str) -> str:
+    if model in MODEL_COLORS:
+        return MODEL_COLORS[model]
+    # Unknown (user-added) models get a stable colour derived from their name.
+    return SERIES[sum(map(ord, model)) % len(SERIES)]
+
+
+def _line_style(model: str) -> dict:
+    return {"color": model_color(model), "width": 2, "dash": "dash" if model in BASELINES else "solid"}
+
+
+def layout(fig: go.Figure, title: str, height: int = 380, **axes) -> go.Figure:
+    fig.update_layout(
+        title=dict(text=title, y=0.99, yanchor="top", yref="container", x=0, xanchor="left"),
+        height=height + 40, margin=dict(l=10, r=10, t=100, b=10),
+        hovermode="x unified" if axes.pop("unified", False) else "closest",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        **axes,
+    )
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(gridcolor="rgba(128,128,128,0.15)", zerolinecolor="rgba(128,128,128,0.4)")
+    return fig
+
+
+def lines(frames: dict[str, pd.Series], title: str, y_title: str, percent: bool = False) -> go.Figure:
+    """One line per model. ``frames`` maps model -> Series indexed by x."""
+    fig = go.Figure()
+    for model, series in frames.items():
+        fig.add_trace(go.Scatter(x=series.index, y=series.values, name=model, mode="lines",
+                                 line=_line_style(model)))
+    return layout(fig, title, yaxis_title=y_title, unified=True,
+                   yaxis_tickformat=".0%" if percent else None)
+
+
+# --------------------------------------------------------------------- data page --
+def candlestick(prices: pd.DataFrame, ticker: str) -> go.Figure:
+    df = prices[prices["ticker"] == ticker].set_index("date")
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.03)
+    fig.add_trace(go.Candlestick(x=df.index, open=df["open"], high=df["high"], low=df["low"],
+                                 close=df["close"], name=ticker,
+                                 increasing_line_color=SERIES[0], decreasing_line_color=SERIES[7]), row=1, col=1)
+    fig.add_trace(go.Bar(x=df.index, y=df["volume"], name="volume", marker_color=GREYS[2]), row=2, col=1)
+    fig.update_layout(xaxis_rangeslider_visible=False, showlegend=False)
+    fig.update_yaxes(title_text="price", row=1, col=1)
+    fig.update_yaxes(title_text="volume", row=2, col=1)
+    return layout(fig, f"{ticker}: daily candles and volume", height=520)
+
+
+def normalised_prices(close: pd.DataFrame, tickers: list[str]) -> go.Figure:
+    first = close[tickers].apply(lambda s: s / s.dropna().iloc[0])
+    fig = go.Figure()
+    for i, ticker in enumerate(tickers):
+        fig.add_trace(go.Scatter(x=first.index, y=first[ticker], name=ticker, mode="lines",
+                                 line=dict(color=SERIES[i % len(SERIES)], width=2)))
+    return layout(fig, "Growth of 1 unit invested", yaxis_title="value", unified=True)
+
+
+def return_histogram(returns: pd.Series, title: str) -> go.Figure:
+    returns = returns.dropna()
+    fig = go.Figure(go.Histogram(x=returns, nbinsx=120, histnorm="probability density",
+                                 name="actual", marker_color=SERIES[0], opacity=0.8))
+    grid = np.linspace(returns.quantile(0.001), returns.quantile(0.999), 200)
+    sigma, mu = returns.std(), returns.mean()
+    normal = np.exp(-0.5 * ((grid - mu) / sigma) ** 2) / (sigma * np.sqrt(2 * np.pi))
+    fig.add_trace(go.Scatter(x=grid, y=normal, name="normal distribution", line=dict(color=SERIES[7], width=2)))
+    kurtosis = returns.kurt()
+    return layout(fig, f"{title} (excess kurtosis {kurtosis:.1f}: fat tails)",
+                   xaxis_title="daily return", yaxis_title="density", xaxis_tickformat=".1%")
+
+
+def correlation_heatmap(matrix: pd.DataFrame, title: str, x_title: str = "", y_title: str = "",
+                        zmax: float | None = None) -> go.Figure:
+    zmax = zmax or float(np.nanmax(np.abs(matrix.values)))
+    fig = go.Figure(go.Heatmap(z=matrix.values, x=matrix.columns, y=matrix.index, colorscale=DIVERGING,
+                               zmin=-zmax, zmax=zmax, colorbar=dict(title="corr"),
+                               hovertemplate="%{y} → %{x}: %{z:.3f}<extra></extra>"))
+    fig.update_yaxes(autorange="reversed")
+    return layout(fig, title, height=600, xaxis_title=x_title, yaxis_title=y_title)
+
+
+def bar(values: pd.Series, title: str, x_title: str = "", y_title: str = "", color: str = SERIES[0],
+        horizontal: bool = False, signed: bool = False, fmt: str | None = None) -> go.Figure:
+    colors = [SERIES[0] if v >= 0 else SERIES[7] for v in values.values] if signed else color
+    if horizontal:
+        trace = go.Bar(y=values.index.astype(str), x=values.values, orientation="h", marker_color=colors)
+    else:
+        trace = go.Bar(x=values.index.astype(str), y=values.values, marker_color=colors)
+    fig = go.Figure(trace)
+    fig.update_traces(marker_line_width=0)
+    height = max(380, 22 * len(values)) if horizontal else 380
+    fig = layout(fig, title, height=height, xaxis_title=x_title, yaxis_title=y_title)
+    if fmt:
+        (fig.update_xaxes if horizontal else fig.update_yaxes)(tickformat=fmt)
+    return fig
+
+
+# ----------------------------------------------------------------- training page --
+def learning_curves(epochs: pd.DataFrame, model: str) -> go.Figure:
+    fig = go.Figure()
+    for column, color, name in [("train_loss", SERIES[0], "train"), ("valid_loss", SERIES[1], "validation")]:
+        if column in epochs:
+            fig.add_trace(go.Scatter(x=epochs["epoch"], y=epochs[column], name=name, mode="lines+markers",
+                                     line=dict(color=color, width=2), marker=dict(size=8)))
+    if "best" in epochs and epochs["best"].any():
+        best = epochs[epochs["best"] == True].iloc[-1]  # noqa: E712
+        fig.add_vline(x=best["epoch"], line_dash="dot", line_color=GREYS[1],
+                      annotation_text="kept weights", annotation_position="top")
+    return layout(fig, f"{model}: loss per epoch", xaxis_title="epoch (boosting round for LightGBM)",
+                   yaxis_title="loss", unified=True)
+
+
+def step_losses(steps: pd.DataFrame, model: str, column: str = "loss") -> go.Figure:
+    smooth = steps[column].rolling(20, min_periods=1).mean()
+    fig = go.Figure([
+        go.Scatter(x=steps["step"], y=steps[column], name="per batch", mode="lines",
+                   line=dict(color=SEQUENTIAL[1], width=1)),
+        go.Scatter(x=steps["step"], y=smooth, name="moving average (20)", mode="lines",
+                   line=dict(color=SEQUENTIAL[5], width=2)),
+    ])
+    label = "training loss" if column == "loss" else "gradient norm (before clipping)"
+    return layout(fig, f"{model}: {label} per batch", xaxis_title="step", yaxis_title=label, unified=True)
+
+
+# ------------------------------------------------------------------ results page --
+def ic_leaderboard(board: pd.DataFrame, daily: dict[str, pd.DataFrame]) -> go.Figure:
+    """Mean rank IC per model with a 95% confidence interval."""
+    rows = []
+    for model, ic in daily.items():
+        values = ic["rank_ic"].dropna()
+        rows.append((model, values.mean(), 1.96 * values.std() / np.sqrt(max(len(values), 1))))
+    rows.sort(key=lambda r: r[1])
+    fig = go.Figure(go.Bar(
+        y=[r[0] for r in rows], x=[r[1] for r in rows], orientation="h",
+        error_x=dict(type="data", array=[r[2] for r in rows], color=GREYS[0], thickness=1.5),
+        marker_color=[model_color(r[0]) for r in rows], marker_line_width=0,
+        hovertemplate="%{y}: %{x:.4f}<extra></extra>",
+    ))
+    return layout(fig, "Mean daily rank IC ± 95% confidence interval",
+                   height=max(380, 34 * len(rows)), xaxis_title="rank IC")
+
+
+def cumulative_returns(backtests: dict[str, pd.DataFrame], column: str, title: str,
+                       include_market: bool = False) -> go.Figure:
+    series = {m: (1 + bt[column]).cumprod() - 1 for m, bt in backtests.items()}
+    if include_market and backtests:
+        first = next(iter(backtests.values()))
+        series["market"] = (1 + first["market"]).cumprod() - 1
+    return lines(series, title, "cumulative return", percent=True)
+
+
+def drawdowns(backtests: dict[str, pd.DataFrame], column: str) -> go.Figure:
+    series = {}
+    for model, bt in backtests.items():
+        wealth = (1 + bt[column]).cumprod()
+        series[model] = wealth / wealth.cummax() - 1
+    return lines(series, "Drawdown: loss from the previous peak", "drawdown", percent=True)
+
+
+def rolling_metric(frames: dict[str, pd.Series], window: int, title: str, y_title: str) -> go.Figure:
+    return lines({m: s.rolling(window, min_periods=window // 2).mean() for m, s in frames.items()},
+                 title, y_title)
+
+
+def ic_distributions(daily: dict[str, pd.DataFrame]) -> go.Figure:
+    fig = go.Figure()
+    for model, ic in daily.items():
+        fig.add_trace(go.Box(y=ic["rank_ic"], name=model, marker_color=model_color(model),
+                             boxmean=True, boxpoints=False))
+    fig.add_hline(y=0, line_color=GREYS[1])
+    return layout(fig, "Distribution of daily rank IC (dashed line in box = mean)",
+                   yaxis_title="daily rank IC", showlegend=False)
+
+
+def monthly_heatmap(ic: pd.Series, model: str) -> go.Figure:
+    monthly = ic.groupby([ic.index.year, ic.index.month]).mean().unstack()
+    monthly.columns = [pd.Timestamp(2000, m, 1).strftime("%b") for m in monthly.columns]
+    zmax = float(np.nanmax(np.abs(monthly.values))) or 1.0
+    fig = go.Figure(go.Heatmap(z=monthly.values, x=monthly.columns, y=monthly.index.astype(str),
+                               colorscale=DIVERGING, zmin=-zmax, zmax=zmax, colorbar=dict(title="rank IC"),
+                               hovertemplate="%{y} %{x}: %{z:.3f}<extra></extra>"))
+    fig.update_yaxes(type="category")
+    return layout(fig, f"{model}: mean rank IC per month (red = worked, blue = failed)",
+                   height=max(260, 60 * len(monthly)))
+
+
+def quantile_bars(quantiles: dict[str, pd.DataFrame]) -> go.Figure:
+    fig = go.Figure()
+    for model, q in quantiles.items():
+        means = q.mean() * 1e4
+        fig.add_trace(go.Bar(x=means.index, y=means.values, name=model, marker_color=model_color(model),
+                             marker_line_width=0))
+    fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.05)
+    return layout(fig, "Next-day return by score quantile (Q1 = lowest scores)", yaxis_title="basis points per day")
+
+
+def quantile_wealth(quantiles: pd.DataFrame, model: str) -> go.Figure:
+    wealth = (1 + quantiles.fillna(0)).cumprod() - 1
+    ramp = [SEQUENTIAL[i] for i in np.linspace(1, len(SEQUENTIAL) - 1, len(wealth.columns)).astype(int)]
+    fig = go.Figure()
+    for column, color in zip(wealth.columns, ramp):
+        fig.add_trace(go.Scatter(x=wealth.index, y=wealth[column], name=column, mode="lines",
+                                 line=dict(color=color, width=2)))
+    return layout(fig, f"{model}: cumulative return of each score quantile (no costs)",
+                   yaxis_title="cumulative return", yaxis_tickformat=".0%", unified=True)
+
+
+def gross_vs_net(backtest: pd.DataFrame, model: str) -> go.Figure:
+    fig = go.Figure()
+    for column, color, name in [("long_short_gross", SERIES[0], "before costs"),
+                                ("long_short_net", SERIES[1], "after costs"),
+                                ("long_only_net", SERIES[2], "long-only top stocks, after costs"),
+                                ("market", GREYS[0], "equal-weight market")]:
+        fig.add_trace(go.Scatter(x=backtest.index, y=(1 + backtest[column]).cumprod() - 1, name=name,
+                                 mode="lines", line=dict(color=color, width=2)))
+    return layout(fig, f"{model}: what transaction costs do to the strategy",
+                   yaxis_title="cumulative return", yaxis_tickformat=".0%", unified=True)
+
+
+def score_scatter(predictions: pd.DataFrame, model: str, sample: int = 4000) -> go.Figure:
+    df = predictions.sample(min(sample, len(predictions)), random_state=0)
+    fig = px.scatter(df, x="score", y="label", opacity=0.35, hover_data=["date", "ticker"])
+    fig.update_traces(marker=dict(size=8, color=model_color(model)))
+    # Binned means show the relationship better than the noisy cloud.
+    bins = pd.qcut(predictions["score"], 20, duplicates="drop")
+    binned = predictions.groupby(bins, observed=True).agg(score=("score", "mean"), label=("label", "mean"))
+    fig.add_trace(go.Scatter(x=binned["score"], y=binned["label"], name="average per score bin",
+                             mode="lines+markers", line=dict(color=GREYS[0], width=2), marker=dict(size=8)))
+    return layout(fig, f"{model}: score vs realised next-day return", xaxis_title="model score",
+                   yaxis_title="next-day return", yaxis_tickformat=".1%", height=450)
+
+
+def valid_vs_test(board_valid: pd.DataFrame, board_test: pd.DataFrame) -> go.Figure:
+    merged = board_valid[["Model", "Rank IC"]].merge(board_test[["Model", "Rank IC"]], on="Model",
+                                                      suffixes=(" (validation)", " (test)"))
+    fig = go.Figure(go.Scatter(
+        x=merged["Rank IC (validation)"], y=merged["Rank IC (test)"], mode="markers+text",
+        text=merged["Model"], textposition="top center",
+        marker=dict(size=12, color=[model_color(m) for m in merged["Model"]],
+                    line=dict(color="white", width=2)),
+    ))
+    low = float(min(merged.iloc[:, 1:].min().min(), 0))
+    high = float(max(merged.iloc[:, 1:].max().max(), 0.01))
+    fig.add_trace(go.Scatter(x=[low, high], y=[low, high], mode="lines", name="test = validation",
+                             line=dict(color=GREYS[2], dash="dot")))
+    return layout(fig, "Validation vs test rank IC (below the diagonal = over-fitted)", xaxis_title="validation rank IC",
+                   yaxis_title="test rank IC", showlegend=False, height=450)
+
+
+# ------------------------------------------------------------------ insight page --
+def attention_heatmap(matrix: np.ndarray, tickers: list[str], title: str,
+                      truth: dict[str, list[str]] | None = None) -> go.Figure:
+    fig = go.Figure(go.Heatmap(
+        z=matrix, x=tickers, y=tickers, colorscale=[[i / 6, c] for i, c in enumerate(SEQUENTIAL)],
+        colorbar=dict(title="weight"),
+        hovertemplate="%{y} looks at %{x}: %{z:.3f}<extra></extra>",
+    ))
+    if truth:  # mark the planted leader -> follower links of the synthetic market
+        xs, ys = [], []
+        for leader, followers in truth.items():
+            xs += [leader] * len(followers)
+            ys += followers
+        fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name="true leader → follower link",
+                                 marker=dict(symbol="circle-open", size=10, color=SERIES[1],
+                                             line=dict(width=2))))
+    fig.update_yaxes(autorange="reversed", title="target stock (query)")
+    fig.update_xaxes(title="stock it looks at (key)")
+    return layout(fig, title, height=680)
+
+
+def temporal_weights(weights: np.ndarray, model: str) -> go.Figure:
+    lags = [f"t-{len(weights) - 1 - i}" if i < len(weights) - 1 else "t" for i in range(len(weights))]
+    fig = go.Figure(go.Bar(x=lags, y=weights, marker_color=SERIES[0], marker_line_width=0))
+    fig.add_hline(y=1 / len(weights), line_dash="dot", line_color=GREYS[1], annotation_text="uniform")
+    return layout(fig, f"{model}: average attention over the lookback days", xaxis_title="day in window",
+                   yaxis_title="weight")

@@ -1,0 +1,93 @@
+"""Compare finished models: ranking quality, backtests, stability over time."""
+
+import pandas as pd
+import streamlit as st
+
+from stockml.dashboard import charts, loaders
+from stockml.dashboard.ui import frame, page_setup, pick_experiment, pick_models, show
+
+page_setup("Results", "🏁")
+exp_dir = pick_experiment()
+if exp_dir is None:
+    st.stop()
+
+models = pick_models(exp_dir)
+split = st.sidebar.radio("Period", ["test", "valid"], format_func=lambda s: {"test": "test (out-of-sample)",
+                                                                              "valid": "validation"}[s])
+window = st.sidebar.slider("Rolling window (days)", 20, 250, 60, step=10)
+if not models:
+    st.info("No finished models selected.")
+    st.stop()
+
+
+def load(table: str) -> dict[str, pd.DataFrame]:
+    return {m: frame(exp_dir / m / f"{split}_{table}.parquet") for m in models}
+
+
+daily, backtests, quantiles = load("daily_ic"), load("backtest"), load("quantiles")
+board = loaders.leaderboard(exp_dir, split)
+board = board[board["Model"].isin(models)]
+
+# ------------------------------------------------------------- ranking quality --
+st.header("1 · Ranking quality")
+st.dataframe(board, hide_index=True, width="stretch")
+left, right = st.columns(2)
+with left:
+    show(charts.ic_leaderboard(board, daily))
+    st.caption("Bars whose interval crosses 0 show no evidence of skill.")
+with right:
+    show(charts.ic_distributions(daily))
+show(charts.rolling_metric({m: d["rank_ic"] for m, d in daily.items()}, window,
+                           f"Rolling {window}-day mean rank IC: is the skill stable over time?", "rank IC"))
+show(charts.lines({m: d["rank_ic"].cumsum() for m, d in daily.items()},
+                  "Cumulative rank IC: steady upward slope = consistent signal", "cumulative rank IC"))
+left, right = st.columns(2)
+with left:
+    show(charts.quantile_bars(quantiles))
+    st.caption("A useful model's bars rise from Q1 to the last quantile.")
+with right:
+    valid_board, test_board = loaders.leaderboard(exp_dir, "valid"), loaders.leaderboard(exp_dir, "test")
+    show(charts.valid_vs_test(valid_board[valid_board["Model"].isin(models)],
+                              test_board[test_board["Model"].isin(models)]))
+
+# ----------------------------------------------------------------- backtests --
+st.header("2 · Simple trading backtest")
+column = st.radio("Strategy", ["long_short_net", "long_short_gross", "long_only_net"], horizontal=True,
+                  format_func=lambda c: {"long_short_net": "long-short after costs",
+                                         "long_short_gross": "long-short before costs",
+                                         "long_only_net": "long-only top stocks after costs"}[c])
+show(charts.cumulative_returns(backtests, column, "Cumulative return", include_market=(column == "long_only_net")))
+left, right = st.columns(2)
+with left:
+    show(charts.drawdowns(backtests, column))
+with right:
+    rolling_sharpe = {m: bt[column].rolling(window).mean() / bt[column].rolling(window).std() * 252 ** 0.5
+                      for m, bt in backtests.items()}
+    show(charts.lines(rolling_sharpe, f"Rolling {window}-day Sharpe ratio", "Sharpe ratio"))
+show(charts.rolling_metric({m: bt["turnover"] for m, bt in backtests.items()}, 20,
+                           "Turnover: fraction of the portfolio traded per day (20-day average)", "turnover"))
+st.caption("Backtests are simplified: equal weights, daily rebalancing at the close, a flat cost per trade, "
+           "no shorting fees or market impact. Use them to compare models, not as expected profits.")
+
+# ----------------------------------------------------------- one model in depth --
+st.header("3 · One model in depth")
+model = st.selectbox("Model", models)
+left, right = st.columns(2)
+with left:
+    show(charts.gross_vs_net(backtests[model], model))
+with right:
+    show(charts.quantile_wealth(quantiles[model], model))
+show(charts.monthly_heatmap(daily[model]["rank_ic"], model))
+
+predictions = frame(exp_dir / model / "predictions.parquet")
+predictions = predictions[predictions["split"] == split]
+left, right = st.columns(2)
+with left:
+    show(charts.score_scatter(predictions, model))
+with right:
+    stock_ic = frame(exp_dir / model / f"{split}_stock_ic.parquet")["ic"].sort_values()
+    show(charts.bar(stock_ic, f"{model}: correlation of score and return per stock (noisy)",
+                    x_title="IC over time", horizontal=True, signed=True))
+
+st.download_button("Download predictions (CSV)", predictions.to_csv(index=False),
+                   file_name=f"{model}_{split}_predictions.csv", mime="text/csv")

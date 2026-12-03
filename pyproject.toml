@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stockml"
+version = "0.1.0"
+description = "A readable lab for comparing machine-learning models on cross-sectional stock return prediction."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "pyarrow>=14",
+    "pyyaml>=6",
+    "torch>=2.1",
+    "lightgbm>=4.0",
+    "yfinance>=0.2.40",
+    "streamlit>=1.37",
+    "plotly>=5.18",
+]
+
+[project.optional-dependencies]
+# Zero-shot foundation models. Kronos is not on PyPI: see docs/models/pretrained.md.
+pretrained = ["chronos-forecasting>=1.4", "huggingface_hub>=0.23", "einops", "safetensors"]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

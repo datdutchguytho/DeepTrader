@@ -1,0 +1,98 @@
+"""Fast checks that the pipeline is correct. Run with:  pytest -q"""
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from stockml.config import BacktestConfig, DataConfig, SyntheticConfig, TrainConfig
+from stockml.data import features as feat
+from stockml.data.dataset import build_market_data
+from stockml.data.synthetic import make_synthetic_market
+from stockml.evaluation import evaluate
+from stockml.models.registry import NEURAL_NETS, build_predictor
+from stockml.training.run_logger import RunLogger
+
+
+@pytest.fixture(scope="module")
+def data():
+    cfg = DataConfig(synthetic=SyntheticConfig(n_stocks=12, n_days=400, n_sectors=3, n_leaders=3), lookback=10)
+    return build_market_data(cfg)
+
+
+def test_features_do_not_look_ahead():
+    """Changing prices after day t must not change any feature of day t or earlier."""
+    prices, _ = make_synthetic_market(SyntheticConfig(n_stocks=5, n_days=300))
+    cutoff = prices["date"].sort_values().unique()[200]
+
+    changed = prices.copy()
+    future = changed["date"] > cutoff
+    changed.loc[future, ["open", "high", "low", "close"]] *= 1.5
+    changed.loc[future, "volume"] *= 3
+
+    original = feat.stock_features(feat.to_wide(prices))
+    modified = feat.stock_features(feat.to_wide(changed))
+    for name in original:
+        before = original[name].loc[:cutoff]
+        after = modified[name].loc[:cutoff]
+        pd.testing.assert_frame_equal(before, after, check_names=False, obj=name)
+
+    market_before = feat.market_features(feat.to_wide(prices)).loc[:cutoff]
+    market_after = feat.market_features(feat.to_wide(changed)).loc[:cutoff]
+    pd.testing.assert_frame_equal(market_before, market_after)
+
+
+def test_label_is_next_day_return():
+    prices, _ = make_synthetic_market(SyntheticConfig(n_stocks=3, n_days=50))
+    wide = feat.to_wide(prices)
+    label = feat.next_day_return(wide)
+    close = wide["close"]
+    assert np.isclose(label.iloc[10, 0], close.iloc[11, 0] / close.iloc[10, 0] - 1)
+    assert label.iloc[-1].isna().all()
+
+
+def test_splits_are_chronological_and_disjoint(data):
+    train, valid, test = (data.splits[s] for s in ("train", "valid", "test"))
+    assert train.max() < valid.min() < valid.max() < test.min()
+    assert valid.min() - train.max() > 1  # embargo
+
+
+def test_window_shapes(data):
+    sample = data.window(int(data.splits["train"][0]))
+    n, l, f = data.n_stocks, data.lookback, len(data.stock_feature_names)
+    assert sample["x"].shape == (n, l, f)
+    assert sample["market"].shape == (l, len(data.market_feature_names))
+    assert sample["y"].shape == (n,)
+
+
+@pytest.mark.parametrize("name", list(NEURAL_NETS))
+def test_neural_nets_forward_and_mask(name, data):
+    net_class, defaults = NEURAL_NETS[name]
+    net = net_class(n_features=9, n_market_features=7, n_stocks=data.n_stocks, lookback=data.lookback,
+                    **defaults)
+    x = torch.randn(2, data.n_stocks, data.lookback, 9)
+    market = torch.randn(2, data.lookback, 7)
+    mask = torch.ones(2, data.n_stocks, dtype=torch.bool)
+    mask[0, -2:] = False
+    scores = net(x, market, mask)
+    assert scores.shape == (2, data.n_stocks)
+    assert torch.isfinite(scores).all()
+    for tensor in net.insight_tensors().values():
+        assert tensor.shape[0] == 2
+
+
+@pytest.mark.parametrize("name", ["historical_mean", "reversal", "lightgbm", "gru", "cross_attention"])
+def test_models_fit_predict_evaluate(name, data, tmp_path):
+    predictor = build_predictor(name, {}, TrainConfig(epochs=1, batch_size=16))
+    predictor.fit(data, RunLogger(tmp_path))
+    scores = predictor.predict(data, "test")
+    assert scores.shape == (len(data.splits["test"]), data.n_stocks)
+    result = evaluate(scores, data, "test", BacktestConfig())
+    assert -1 <= result["summary"]["rank_ic"] <= 1
+    assert len(result["backtest"]) > 0
+
+
+def test_perfect_scores_give_perfect_rank_ic(data):
+    days = data.splits["test"]
+    result = evaluate(data.label_raw[days].copy(), data, "test", BacktestConfig())
+    assert result["summary"]["rank_ic"] > 0.99

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Downloaded market data and experiment outputs can be large: keep them out of git.
+data/cache/
+runs/
+external/

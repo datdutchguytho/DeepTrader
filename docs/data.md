@@ -1,0 +1,95 @@
+# Data: what to use and what to watch out for
+
+## Start with the synthetic market
+
+`configs/synthetic.yaml` generates a market with effects you control
+(`src/stockml/data/synthetic.py`):
+
+* **Factor structure**: each stock follows the market (beta 0.7–1.3) and its sector.
+  This is same-day co-movement. It is *not* predictable, but it makes the data look real.
+* **Lead–lag**: in each sector one "leader" moves first, and the other stocks follow
+  its idiosyncratic move one day later (`lead_strength`).
+* **Short-term reversal**: each stock gives back part of yesterday's idiosyncratic move.
+* Volatility regimes, fat-ish tails, and two stocks that "list" later (missing data).
+
+Because the true leader → follower links are known, the dashboard can overlay them
+on the learned attention maps. **If a model cannot find a planted effect here, it will
+not find subtler ones in real data.** Set `lead_strength: 0` to check that models then
+find *nothing* beyond the reversal effect: that is a good test for leakage bugs.
+
+## Real data, from easiest to most rigorous
+
+| Source | Cost | Coverage | Bias-free? | How to use here |
+|---|---|---|---|---|
+| **Yahoo Finance** via `yfinance` | free | global daily OHLCV, adjusted | ❌ survivorship (only today's tickers) | `configs/us_stocks.yaml` |
+| **Stooq** | free | daily bars, many markets, bulk downloads | ❌ | export to CSV → `source: csv` |
+| **Qlib China A-share data** (CSI300/CSI500, Alpha158/Alpha360) | free | 2008–2020 daily | ✅ index membership handled | the dataset MASTER, HIST and Qlib's benchmark use. Best for comparing with published numbers |
+| **Tiingo / Polygon / EODHD / Alpha Vantage** | free tier – paid | US & global, includes delisted tickers on paid plans | ✅ with delisted | CSV → `source: csv` |
+| **CRSP via WRDS** | institutional | full US history incl. delistings | ✅ | the academic standard (Gu, Kelly & Xiu use it) |
+
+### Recommended path
+
+1. **Synthetic**: check that everything works and the attention models find the planted links.
+2. **Yahoo, `us_large_cap_50` or `dow_30`**: real noise, quick to download. Compare
+   models *against each other*, and expect absolute returns to be inflated by survivorship.
+3. **Qlib CSI300** (`python scripts/get_data.py qlib_data --region cn` in the Qlib repo):
+   compare against published numbers (see `models/pretrained.md` for reference values).
+4. **Survivorship-free US data** before believing any absolute performance number.
+
+### CSV format
+
+```
+date,ticker,open,high,low,close,volume
+2015-01-02,AAPL,27.85,27.86,26.84,27.33,212818400
+...
+```
+
+Prices must be adjusted for splits and dividends, or the features will see fake
+jumps. Missing days are allowed; a stock is masked out on days it has no data.
+
+## Traps that make backtests look better than reality
+
+1. **Look-ahead bias.** Using information on day t that was only known later.
+   Examples: features computed with prices from t+1, normalising with statistics
+   of the whole sample, or (in cross-stock models) letting stock A's input include
+   stock B's return on the *same* day as the label. Here every feature ends at the
+   close of t, market features are standardised with training statistics only, and
+   `tests/test_no_leakage.py` checks that changing future prices does not change
+   past features.
+2. **Survivorship bias.** Today's large caps are the winners of the past. Trading
+   them since 2010 tests a universe you could not have picked in 2010.
+3. **Execution assumptions.** The label is close-to-close: you assume you can trade at
+   the same close you used to compute the signal. In reality you would trade the next
+   open or later. Increase `cost_bps` to be conservative.
+4. **Data snooping.** Every model, feature and hyper-parameter you try on the test
+   period makes the best result more likely to be luck. Tune on validation; look at test once.
+5. **Non-stationarity.** Relationships change (e.g. the LSTM edge in Fischer & Krauss
+   disappeared after 2010). Look at the rolling IC on the Results page, not only the average.
+
+## Features
+
+| Stock feature | Meaning |
+|---|---|
+| `ret_1`, `ret_5`, `ret_20`, `ret_60` | log return over 1, 5, 20, 60 days |
+| `vol_20` | 20-day volatility |
+| `range_hl` | log(high/low): intraday range |
+| `ret_oc` | log(close/open): intraday move |
+| `volume_z` | today's log volume vs its 20-day average |
+| `ma_gap_20` | distance to the 20-day moving average |
+
+| Market feature | Meaning |
+|---|---|
+| `mkt_ret_1/5/20` | equal-weight market return over 1/5/20 days |
+| `mkt_vol_5/20/60` | market volatility over 5/20/60 days |
+| `mkt_dispersion` | how differently stocks moved today |
+
+This is a deliberately small set. Qlib's Alpha158 (158 hand-crafted features) or
+Alpha360 (the raw last 60 days of OHLCV/VWAP) are the standard larger sets; adding
+features is done in `src/stockml/data/features.py`.
+
+## References
+
+* Goyal, A. & Welch, I. (2008). *A Comprehensive Look at the Empirical Performance of Equity Premium Prediction.* Review of Financial Studies 21(4).
+* Goyal, A., Welch, I. & Zafirov, A. (2024). *A Comprehensive 2022 Look at the Empirical Performance of Equity Premium Prediction.* Review of Financial Studies 37(11).
+* Gu, S., Kelly, B. & Xiu, D. (2020). *Empirical Asset Pricing via Machine Learning.* Review of Financial Studies 33(5). <https://www.nber.org/papers/w25398>
+* Yang, X. et al. (2020). *Qlib: An AI-oriented Quantitative Investment Platform.* arXiv:2009.11189. <https://github.com/microsoft/qlib>

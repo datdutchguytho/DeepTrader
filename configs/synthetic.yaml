@@ -1,0 +1,46 @@
+# Synthetic market with a planted lead-lag effect: the quickest way to check
+# that every model works and that cross-stock attention finds the leaders.
+# Run:  python -m stockml.run --config configs/synthetic.yaml
+name: synthetic
+
+data:
+  source: synthetic
+  lookback: 20
+  train_frac: 0.6
+  valid_frac: 0.2
+  synthetic:
+    n_stocks: 40
+    n_days: 1500
+    n_sectors: 4
+    n_leaders: 4
+    lead_strength: 0.4       # 0 = no lead-lag; at 0.25 the attention models no longer find it
+    reversal_strength: 0.05
+    seed: 0
+
+train:
+  epochs: 40
+  batch_size: 8
+  lr: 0.001
+  patience: 12            # the lead-lag links are found late: be patient
+  loss: mse
+  device: auto
+
+backtest:
+  top_frac: 0.1
+  cost_bps: 5
+  n_quantiles: 5
+
+# model name: hyper-parameters (empty = defaults). Order = run order.
+models:
+  random: {}
+  historical_mean: {}
+  momentum: {}
+  reversal: {}
+  lightgbm: {}
+  lstm: {hidden_size: 64}
+  gru: {hidden_size: 64}
+  itransformer: {d_model: 64, n_layers: 2}
+  dtml: {hidden_size: 64}
+  master: {d_model: 64}
+  cross_attention: {hidden_size: 64}
+  cross_attention_off: {hidden_size: 64}
