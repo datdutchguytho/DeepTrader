@@ -91,7 +91,8 @@ the original paper, and the references.
   vs the blend. Broker preset for Trade Republic. See [docs/portfolio.md](docs/portfolio.md).
 * **Trade Advisor**: what to buy and sell now: the best portfolio for your budget, trading costs and
   current holdings (deterministic mean-variance, or probabilistic CVaR on simulated
-  fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md).
+  fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md);
+  exactly how it optimises, and alternatives: [docs/optimisation.md](docs/optimisation.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,
   LightGBM feature importance.

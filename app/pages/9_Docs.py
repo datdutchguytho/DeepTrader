@@ -13,7 +13,8 @@ page_setup("Docs", "📚")
 docs = {"Overview": Path("docs/README.md"), "Config files & settings": Path("docs/configs.md"),
         "Data": Path("docs/data.md"), "Evaluation": Path("docs/evaluation.md"),
         "Strategy Backtest": Path("docs/portfolio.md"),
-        "Trade Advisor": Path("docs/optimiser.md"), "Changelog": Path("CHANGELOG.md")}
+        "Trade Advisor": Path("docs/optimiser.md"),
+        "How the portfolio is optimised": Path("docs/optimisation.md"), "Changelog": Path("CHANGELOG.md")}
 docs.update({p.stem.replace("_", " ").title(): p for p in sorted(Path("docs/models").glob("*.md"))})
 docs = {name: path for name, path in docs.items() if path.exists()}
 
