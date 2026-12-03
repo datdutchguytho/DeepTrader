@@ -1,4 +1,6 @@
-# Portfolio: from scores to weights
+# Strategy Backtest: from scores to money
+
+(Page 6, *Strategy Backtest*. The decision itself is the *Trade Advisor*, page 7: [optimiser.md](optimiser.md).)
 
 Code: `src/stockml/portfolio/` · dashboard page **6 · Portfolio** · CLI `python -m stockml.portfolio`
 
@@ -12,7 +14,7 @@ scores of several models ─► 1 blend ─► 2 expected returns ─► 4 optim
 past returns / FactorVAE ─────────────► 3 risk model ──────────┘
 ```
 
-## 1 · Blend (`signals.py`)
+## 1 · Blend (`signals.py`): one ranking from several models
 
 * Each model's scores are converted to **ranks** each day, then to a z-score
   (uniform ranks mapped through the normal quantile). Ranks make models with very
@@ -50,11 +52,11 @@ covariance = B Fᵀ F Bᵀ + diag(specific variance)
 * `factorvae`: the factor exposures and stock-specific risk predicted by the FactorVAE
   model for each day.
 
-## 4 · Decision (`advisor.py`, cvxpy): the same as the Optimiser page
+## 4 · Decision (`advisor.py`, cvxpy): the same as the Trade Advisor page
 
-The backtest **replays the Optimiser's own decision** on every rebalance day of the test
-period, in money. There is one engine; the Optimiser page runs it once on the newest day,
-the Portfolio page runs it on every rebalance day of the past.
+The backtest **replays the Trade Advisor's own decision** on every rebalance day of the test
+period, in money. There is one engine; the Trade Advisor runs it once on the newest day,
+the Strategy Backtest runs it on every rebalance day of the past.
 
 On each rebalance day *d*:
 
@@ -90,6 +92,16 @@ The CVaR limit is for the whole holding period, so raise it for longer periods
 
 * Starts with `budget` in cash; trades at the close of rebalance days.
 * Costs: `cost_bps` of every traded amount **plus** `fee_per_trade` per order.
+* **Interest on cash** (`cash_interest`): `none`, `fixed` (`cash_rate` per year) or `ecb`: the
+  ECB deposit facility rate of each day, never below 0, as Trade Republic pays it (accrued
+  daily, paid monthly). The table of ECB rates is in `portfolio/rates.py`; add new decisions
+  there. The optimiser also knows the rate: a stock is only bought if it is expected to beat cash.
+* **Broker preset** Trade Republic: €1 per order (their external settlement cost), 10 bps for
+  the trading venue's spread (they charge no commission, but buy and sell prices differ), ECB
+  rate on cash. Note that the backtest is in the stocks' currency (dollars); Trade Republic
+  trades US stocks in euros, so your real result also includes the EUR/USD rate.
+* **Each model alone** (`each_model`): the same backtest is repeated for every model on its own,
+  so you can see what each adds to the blend; the Results tab can then run a blend of any subset.
 * Compared with `top` (equal-weighted top 10% of the blend) and `equal_weight` (all stocks),
   rebalanced on the same days with the same costs, and with the benchmarks you choose.
 * Reported: annual return before and after costs, volatility, Sharpe, maximum drawdown,

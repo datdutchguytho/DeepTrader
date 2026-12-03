@@ -86,9 +86,10 @@ the original paper, and the references.
   Sharpe, turnover, monthly IC heatmap, gross-vs-net, score scatter, IC per stock.
 * **Distributions**: risk forecasts of the 🎲 models: NLL/CRPS table, calibration and
   PIT charts, VaR exceedances, volatility over time, a fan chart per stock.
-* **Portfolio**: blend models into optimised weights (cvxpy, with costs and limits) and
-  backtest them against equal-weight and top-10% portfolios. See [docs/portfolio.md](docs/portfolio.md).
-* **Optimiser**: what to hold now: the best portfolio for your budget, trading costs and
+* **Strategy Backtest**: how the Trade Advisor's decisions would have done over a past
+  period, in money: fixed fees, interest on cash, vs SPY / world ETFs, every model alone
+  vs the blend. Broker preset for Trade Republic. See [docs/portfolio.md](docs/portfolio.md).
+* **Trade Advisor**: what to buy and sell now: the best portfolio for your budget, trading costs and
   current holdings (deterministic mean-variance, or probabilistic CVaR on simulated
   fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic

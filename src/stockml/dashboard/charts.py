@@ -30,7 +30,7 @@ MODEL_COLORS = {
     # distribution models (drawn dotted): related models share a colour, e.g. gru_t with gru
     "ewma_vol": GREYS[1], "garch": SERIES[5], "gru_t": SERIES[2], "factorvae": SERIES[4],
     # portfolios
-    "optimised": SERIES[0], "top": GREYS[1], "top_bottom": GREYS[1], "equal_weight": GREYS[0],
+    "optimised": SERIES[0], "blend": "#191919", "top": GREYS[1], "top_bottom": GREYS[1], "equal_weight": GREYS[0],
     # benchmarks (dash-dot)
     "SPY": "#191919", "URTH": SERIES[3], "ACWI": SERIES[1], "VT": SERIES[5], "QQQ": SERIES[6],
 }

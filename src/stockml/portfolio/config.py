@@ -21,6 +21,8 @@ class PortfolioConfig:
     last_days: int = opt(0, "backtest only the last N trading days of the period (252 = the last year); 0 = all")
     benchmarks: list[str] = opt([], "index funds to compare with, e.g. SPY (S&P 500) or URTH (MSCI World); add "
                                     "them on the Data page, Benchmarks tab")
+    each_model: bool = opt(False, "also backtest every model on its own (same settings), to see what each "
+                                  "one adds to the blend")
     rebalance_every: int = opt(21, "trading days between decisions (1 = daily, 5 = weekly, 21 = monthly); also "
                                    "the holding period the optimiser plans for")
     # --- the Optimiser's settings -------------------------------------------------------
@@ -34,7 +36,11 @@ class PortfolioConfig:
     max_cvar: float = opt(0.05, "probabilistic: maximum average loss in the worst 5% of outcomes over the "
                                 "holding period")
     max_weight: float = opt(0.10, "maximum share of the money in one stock when buying")
-    allow_cash: bool = opt(True, "allow keeping part of the money in cash (0% return)")
+    allow_cash: bool = opt(True, "allow keeping part of the money in cash")
+    cash_interest: str = opt("none", "interest on cash: none, fixed (cash_rate per year) or ecb (the ECB deposit "
+                                     "rate of each day, not below 0, as Trade Republic pays)",
+                             choices=["none", "fixed", "ecb"])
+    cash_rate: float = opt(0.0, "cash interest per year when cash_interest is fixed (0.025 = 2.5%)")
     whole_shares: bool = opt(True, "trade whole shares only")
     candidates: int = opt(200, "consider only this many stocks with the best signal (plus the holdings)")
     vol_model: str = opt("", "probabilistic: distribution model for volatility and tails (e.g. garch)")
@@ -49,6 +55,21 @@ class PortfolioConfig:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def to_cli(self) -> list[str]:
+        """The same settings as command-line options for ``python -m stockml.portfolio``."""
+        args = []
+        for key, value in self.to_dict().items():
+            option = f"--{key.replace('_', '-')}"
+            if key == "extra":
+                continue
+            if isinstance(value, bool):
+                args.append(option if value else f"--no-{key.replace('_', '-')}")
+            elif isinstance(value, list):
+                args += [option, *map(str, value)]
+            else:
+                args += [option, str(value)]
+        return args
 
     def advisor_settings(self) -> AdvisorSettings:
         """The Optimiser settings this backtest replays."""

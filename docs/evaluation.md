@@ -40,7 +40,7 @@ stays close to 1.0, which is the variance of a standardised target).
   values: 1–5 bps for mega caps, 10–30 for small caps. Not modelled: market impact
   (large orders move the price), borrow fees for shorts, taxes.
 * The ranking backtest uses `w_{t−1}` = yesterday's *target* weights (no drift); the
-  Portfolio page's backtest lets weights drift with prices and charges the trade needed
+  Strategy Backtest page lets weights drift with prices and charges the trade needed
   to get back to the target.
 * **Gross** results ignore costs, **net** results include them. The gap between them is
   usually larger than the differences between models.

@@ -2,6 +2,17 @@
 
 ## 0.3.0 (2026-12-03)
 
+* Pages renamed: **Portfolio → Strategy Backtest** (how the advice would have done) and
+  **Optimiser → Trade Advisor** (what to do now).
+* **Interest on cash**: none, fixed, or the ECB deposit rate of each day (as Trade Republic
+  pays it, accrued daily, paid monthly), in the backtest and in the advisor's decision.
+  Broker preset *Trade Republic*: €1 per order, 10 bps spread, ECB rate.
+* **Each model alone**: the backtest can repeat itself for every model separately; the
+  Results tab compares them with the blend and can run a blend of any subset.
+* The progress bar shows under *Run backtest*, includes a preparing step, and the results
+  appear by themselves when done.
+* `top` comparison: the top 10% of all stocks with a forecast (was: of the candidates).
+
 * **Portfolio backtest = Optimiser decision.** The Portfolio page replays the Optimiser on
   every rebalance day (default monthly), in money: budget, proportional costs **and fixed
   fees per trade**, whole shares, cash, volatility or CVaR limit, deterministic or

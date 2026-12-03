@@ -11,10 +11,12 @@ from stockml.dashboard import charts, loaders
 from stockml.dashboard.ui import page_setup, pick_experiment, show
 from stockml.portfolio import advisor
 from stockml.portfolio.advisor import AdvisorSettings
+from stockml.portfolio.rates import BROKERS, current_rate
 
-page_setup("Optimiser", "🧮", "The best portfolio from the newest forecasts, for your budget, trading costs and "
-                             "current holdings, and whether switching is worth it. A research tool, not "
-                             "investment advice.")
+page_setup("Trade Advisor", "🧮", "What to buy and sell now: the best portfolio from the newest forecasts for "
+                                 "your budget, trading costs and current holdings, and whether switching is worth "
+                                 "it. Test how this advice would have done on the Strategy Backtest page. A "
+                                 "research tool, not investment advice.")
 exp_dir = pick_experiment()
 if exp_dir is None:
     st.stop()
@@ -42,7 +44,7 @@ if not dates:
 date = st.select_slider("Decision date", options=dates, value=dates[-1],
                         format_func=lambda d: pd.Timestamp(d).strftime("%Y-%m-%d"),
                         help="The newest date is what you would act on now. Earlier dates show what the "
-                             "optimiser would have said then.")
+                             "Trade Advisor would have said then.")
 if date == dates[-1] and live:
     st.success(f"Forecasts for the newest day in the data ({pd.Timestamp(date).date()}): trades would be "
                "made at the next open.")
@@ -80,10 +82,16 @@ if method == "probabilistic":
 
 # ------------------------------------------------------------- 3 · money & costs --
 st.subheader("3 · Money, costs and limits")
+broker = st.selectbox("Broker (fills in costs and interest)", list(BROKERS), key="broker")
+preset = BROKERS[broker]
+if preset.get("note"):
+    st.caption(preset["note"])
 c = st.columns(4)
 budget = c[0].number_input("New cash to invest", 0.0, 1e9, 10_000.0, step=1000.0, help=spec["budget"])
-cost_bps = c[1].number_input("Cost per trade (bps of value)", 0.0, 200.0, defaults.cost_bps, help=spec["cost_bps"])
-fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, 1.0, help=spec["fee_per_trade"])
+cost_bps = c[1].number_input("Cost per trade (bps of value)", 0.0, 200.0, float(preset.get("cost_bps", defaults.cost_bps)),
+                             help=spec["cost_bps"])
+fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, float(preset.get("fee_per_trade", 1.0)),
+                        help=spec["fee_per_trade"])
 horizon = c[3].number_input("Holding period (trading days)", 1, 60, defaults.horizon_days, help=spec["horizon_days"])
 c = st.columns(4)
 if method == "deterministic":
@@ -99,6 +107,10 @@ max_weight = c[1].number_input("Max weight per stock", 0.01, 1.0, defaults.max_w
 candidates = c[2].number_input("Stocks considered", 10, 2000, defaults.candidates, step=50, help=spec["candidates"])
 min_trade = c[3].number_input("Skip trades below", 0.0, 1e6, 0.0, step=50.0, help=spec["min_trade"])
 c = st.columns(4)
+default_rate = current_rate("ecb") if preset.get("cash_interest") == "ecb" else 0.0
+cash_rate = c[3].number_input("Interest on cash (% per year)", 0.0, 20.0, round(default_rate * 100, 2), step=0.25,
+                              help=spec["cash_rate"] + ". Cash must be beaten: a stock is only bought if its "
+                                   "expected return is above this.") / 100
 allow_cash = c[0].checkbox("Allow cash", True, help=spec["allow_cash"])
 whole_shares = c[1].checkbox("Whole shares", True, help=spec["whole_shares"])
 confidence = c[2].checkbox("MC-dropout confidence", False, help=spec["confidence"])
@@ -120,7 +132,7 @@ holdings = {str(t).strip().upper(): float(q) for t, q in zip(holdings_table["tic
 
 settings = AdvisorSettings(
     models=models, method=method, budget=budget, cost_bps=cost_bps, fee_per_trade=fee, horizon_days=int(horizon),
-    max_volatility=max_vol, max_cvar=max_cvar, max_weight=max_weight, allow_cash=allow_cash,
+    max_volatility=max_vol, max_cvar=max_cvar, max_weight=max_weight, allow_cash=allow_cash, cash_rate=cash_rate,
     whole_shares=whole_shares, candidates=int(candidates), vol_model=vol_model, mean_model=mean_model,
     risk_model=risk_model, confidence=confidence, min_trade=min_trade)
 

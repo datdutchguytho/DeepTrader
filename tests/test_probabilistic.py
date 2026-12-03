@@ -201,3 +201,30 @@ def test_benchmark_from_stooq_zip_and_comparison(experiment, tmp_path, monkeypat
     # the equal-weight portfolio is (almost) the index: same dates, same returns
     row = next(r for r in summary["relative"] if r["portfolio"] == "equal_weight")
     assert row["correlation"] > 0.99 and abs(row["beta"] - 1) < 0.05
+
+
+def test_cash_interest_and_each_model(experiment):
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+    from stockml.portfolio.rates import cash_rates, ecb_rate
+
+    assert ecb_rate(["2020-01-01"]).iloc[0] < 0 and cash_rates(["2020-01-01"], "ecb").iloc[0] == 0
+    assert abs(ecb_rate(["2026-10-01"]).iloc[0] - 0.025) < 1e-9
+    base = dict(models=["reversal", "ewma_vol"], rebalance_every=10, last_days=40, max_weight=0.2,
+                allow_cash=True, max_volatility=0.02)
+    none = json.loads((run_portfolio(experiment, PortfolioConfig(name="no_interest", **base))
+                       / "summary.json").read_text())
+    out = run_portfolio(experiment, PortfolioConfig(name="interest", cash_interest="fixed", cash_rate=0.05,
+                                                    each_model=True, **base))
+    paid = json.loads((out / "summary.json").read_text())
+    assert none["optimised"]["interest_earned"] == 0
+    assert paid["optimised"]["interest_earned"] > 0
+    assert paid["models_alone"] == ["reversal", "ewma_vol"]
+    assert {"reversal", "ewma_vol", "optimised"} <= set(paid["strategies"])
+
+
+def test_portfolio_config_to_cli_round_trip():
+    from stockml.portfolio.config import PortfolioConfig
+    cfg = PortfolioConfig(name="x", models=["a", "b"], whole_shares=False, cash_interest="ecb", benchmarks=[])
+    args = cfg.to_cli()
+    assert "--no-whole-shares" in args and args[args.index("--models") + 1:args.index("--models") + 3] == ["a", "b"]

@@ -1,11 +1,11 @@
-# Optimiser: what to hold now
+# Trade Advisor: what to buy and sell now
 
-Code: `src/stockml/portfolio/advisor.py` · dashboard page **7 · Optimiser**
+Code: `src/stockml/portfolio/advisor.py` · dashboard page **7 · Trade Advisor**
 
 > A research tool, not investment advice. The forecasts are only as good as their
 > out-of-sample rank IC (Results page), and that is small on real stocks.
 
-The **Portfolio** page backtests a strategy over a whole period. The **Optimiser** answers a
+The **Strategy Backtest** page backtests a strategy over a whole period. The **Optimiser** answers a
 single question for one day: *given my money, my trading costs and what I already hold,
 what should I hold now, and is switching worth it?*
 
@@ -107,3 +107,9 @@ shows how much expected return each extra unit of risk buys.
 * Grinold, R., Kahn, R. (2000). *Active Portfolio Management*, 2nd ed.
 * Gârleanu, N., Pedersen, L. (2013). Dynamic trading with predictable returns and transaction costs. *J. Finance* 68.
 * Markowitz, H. (1952). Portfolio selection. *J. Finance* 7.
+
+## Interest on cash
+
+`cash_rate` (per year): money left in cash earns it over the holding period, so a stock is
+only bought if its expected return beats the cash rate, and the outcomes of each choice
+include the interest. The **Trade Republic** preset fills in today's ECB deposit rate.

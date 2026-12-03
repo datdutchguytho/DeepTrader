@@ -19,8 +19,8 @@ for column, (page, icon, title, text) in zip(steps, [
     ("pages/3_Monitor.py", "📡", "3 · Monitor", "Live progress, losses and the log while it trains."),
     ("pages/4_Results.py", "🏁", "4 · Results", "Compare models: IC, backtests, attention, and more."),
     ("pages/5_Distributions.py", "🎲", "5 · Distributions", "Risk forecasts: calibration, VaR, volatility."),
-    ("pages/6_Portfolio.py", "💼", "6 · Portfolio", "Blend models into optimised weights and backtest them."),
-    ("pages/7_Optimiser.py", "🧮", "7 · Optimiser", "What to hold now for your budget, costs and holdings."),
+    ("pages/6_Strategy_Backtest.py", "💼", "6 · Strategy Backtest", "How the Trade Advisor's decisions would have done: money, costs, interest, vs SPY."),
+    ("pages/7_Trade_Advisor.py", "🧮", "7 · Trade Advisor", "What to buy and sell now for your budget, costs and holdings."),
 ]):
     with column.container(border=True):
         st.page_link(page, label=f"**{title}**", icon=icon)

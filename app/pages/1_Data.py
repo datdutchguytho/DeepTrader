@@ -241,7 +241,7 @@ with tab_synthetic:
 # ------------------------------------------------------------- benchmarks --
 with tab_bench:
     st.markdown("**Benchmarks** are index funds to compare a portfolio with, e.g. the S&P 500 or a world ETF. "
-                "Pick them on the **Portfolio** page. Use the same source as your stocks where you can, and a "
+                "Pick them on the **Strategy Backtest** page. Use the same source as your stocks where you can, and a "
                 "dollar-listed fund for US stocks (otherwise the EUR/USD rate is mixed in).")
     st.dataframe(pd.DataFrame([{"ticker": k, "index": v} for k, v in benchmarks.SUGGESTED.items()]),
                  hide_index=True, width="stretch")

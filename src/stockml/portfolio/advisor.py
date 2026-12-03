@@ -60,7 +60,9 @@ class AdvisorSettings:
     max_cvar: float = opt(0.05, "probabilistic: maximum average loss in the worst 5% of outcomes over the "
                                 "holding period (0.05 = 5% of the money)")
     max_weight: float = opt(0.10, "maximum share of the money in one stock")
-    allow_cash: bool = opt(True, "allow keeping part of the money in cash (0% return, no risk)")
+    allow_cash: bool = opt(True, "allow keeping part of the money in cash (earns cash_rate, no risk)")
+    cash_rate: float = opt(0.0, "interest on cash per year (0.025 = 2.5%, e.g. Trade Republic pays the ECB "
+                                "deposit rate)")
     whole_shares: bool = opt(True, "round to whole shares (leftover goes to cash)")
     candidates: int = opt(200, "consider only this many stocks with the best signal (plus your holdings)")
     vol_model: str = opt("", "probabilistic: distribution model for volatility and tails (e.g. garch)")
@@ -298,6 +300,10 @@ def simulate(market: Market, horizon: int, n: int, seed: int = 0) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------- optimiser --
+def cash_return(s: AdvisorSettings) -> float:
+    """Interest earned by cash over the holding period (trading days -> calendar time)."""
+    return s.cash_rate * s.horizon_days / TRADING_DAYS
+
 def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios: np.ndarray,
              cost: float, frozen: np.ndarray | None = None, invested: float = 1.0,
              keep_bigger: bool = True) -> np.ndarray:
@@ -314,7 +320,8 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
     if frozen.any():
         constraints.append(w[frozen] == current[frozen])
     # Everything in percent: returns of ~0.01% and variances of ~0.0001 are badly scaled for the solver.
-    gain = 100 * market.mu @ w - 100 * trading_cost
+    # Returns above cash: money in cash earns the interest rate, so a stock must beat that.
+    gain = 100 * (market.mu - cash_return(s)) @ w - 100 * trading_cost
     if s.method == "probabilistic":
         losses = -(100 * scenarios) @ w
         zeta = cp.Variable()
@@ -405,7 +412,7 @@ class Trader:
         for _ in range(5):
             delta = weights - current
             amount = np.abs(delta) * capital
-            gain = (market.mu * delta - cost * np.abs(delta)) * capital
+            gain = ((market.mu - cash_return(s)) * delta - cost * np.abs(delta)) * capital
             drop = (amount > 1e-6) & ~frozen & ((amount < s.min_trade) | (gain < s.fee_per_trade))
             if not drop.any():
                 break
@@ -437,10 +444,15 @@ class Trader:
                       self.capital - float(target @ self.price) - fees, fees, int(changed.sum()))
 
 
-def evaluate_choice(choice: Choice, capital: float, scenarios: np.ndarray, hold_value: np.ndarray | None) -> dict:
+def choice_pnl(choice: Choice, capital: float, scenarios: np.ndarray, interest: float = 0.0) -> np.ndarray:
+    """Profit per scenario over the holding period, after costs, with interest on the cash."""
+    return scenarios @ (choice.weights * capital) - choice.cost + max(choice.cash, 0.0) * interest
+
+
+def evaluate_choice(choice: Choice, capital: float, scenarios: np.ndarray, hold_value: np.ndarray | None,
+                    interest: float = 0.0) -> dict:
     """Outcome over the holding period, in money, from the simulated scenarios."""
-    value = scenarios @ (choice.weights * capital)            # profit per scenario before costs
-    pnl = value - choice.cost
+    pnl = choice_pnl(choice, capital, scenarios, interest)
     worst = np.sort(pnl)[: max(int(0.05 * len(pnl)), 1)]
     out = {
         "choice": choice.name,
@@ -506,8 +518,9 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
         choices = [to_choice("invest", best), to_choice("ideal ignoring costs", ideal)]
         baseline = None
 
-    base_pnl = scenarios @ (baseline.weights * capital) - baseline.cost if baseline else None
-    table = pd.DataFrame([evaluate_choice(c, capital, scenarios, base_pnl) for c in choices])
+    interest = cash_return(s)
+    base_pnl = choice_pnl(baseline, capital, scenarios, interest) if baseline else None
+    table = pd.DataFrame([evaluate_choice(c, capital, scenarios, base_pnl, interest) for c in choices])
     if baseline is not None:
         table.loc[table["choice"].isin(["do nothing", baseline.name]), "chance_beats_holding"] = np.nan
     recommended = choices[-2]
@@ -552,7 +565,7 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
     return {"date": date, "live": live and date == dates[-1], "dates": dates, "capital": capital,
             "held_value": held_value, "unknown": unknown, "outside": outside, "market": market,
             "choices": table, "trades": trades, "switch": switch, "verdict": verdict,
-            "chosen": chosen.name, "scenarios_pnl": {c.name: scenarios @ (c.weights * capital) - c.cost for c in choices},
+            "chosen": chosen.name, "scenarios_pnl": {c.name: choice_pnl(c, capital, scenarios, interest) for c in choices},
             "settings": asdict(s)}
 
 
