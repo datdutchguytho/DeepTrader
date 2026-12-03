@@ -54,6 +54,13 @@ class PortfolioConfig:
     confidence: bool = opt(False, "shrink scores the models are unsure about (MC dropout)")
     min_trade: float = opt(0.0, "skip trades smaller than this amount of money")
     scenarios: int = opt(1000, "probabilistic: simulated outcomes per decision")
+    home_currency: str = opt("", "your account's currency, e.g. EUR: all money (prices, values, profit, risk) "
+                                 "is counted in it, with the exchange rate of each day; empty = the stocks' "
+                                 "currency (no conversion)")
+    stock_currency: str = opt("USD", "currency the stock prices are in")
+    fx_cost_bps: float = opt(0.0, "extra cost per trade for converting currency, in basis points (e.g. 25 at "
+                                  "brokers that convert automatically; 0 at Trade Republic, which trades US "
+                                  "stocks in euros, the conversion being in the spread)")
     top_frac: float = opt(0.1, "comparison portfolio 'top': equal weights in this top fraction of the signal")
     extra: dict = field(default_factory=dict, metadata={"help": "free-form notes"})
 

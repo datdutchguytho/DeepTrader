@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 (2026-12-03)
+
+* **Your currency** (Trade Advisor and Strategy Backtest; `home_currency`, `stock_currency`,
+  `fx_cost_bps`): money is counted in euros (or GBP, CHF) by converting every price with the
+  exchange rate of its day, so the dollar's swings are part of the volatility, PCA risk, CVaR,
+  outlook and backtest values. Distribution-model volatility is converted with the stock's
+  sensitivity to the rate. Optional conversion cost per trade. Dollar-listed benchmarks are
+  converted, euro-listed ones are not. The Trade Republic preset uses EUR. The rate
+  (`EURUSD=X`) is saved on the Data page like a benchmark (`stockml.data.fx`).
+
 ## 0.5.0 (2026-12-03)
 
 * **Walk-forward testing** (`data.walk_forward_folds`): every model is also retrained on

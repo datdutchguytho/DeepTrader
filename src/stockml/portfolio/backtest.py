@@ -101,10 +101,20 @@ def relative(portfolio: pd.Series, benchmark: pd.Series) -> dict[str, float]:
     }
 
 
-def add_benchmarks(daily: pd.DataFrame, tickers: list[str]) -> list[str]:
-    """Add each benchmark's return (``<TICKER>_net`` = ``_gross``, no trading) to ``daily``."""
+def add_benchmarks(daily: pd.DataFrame, tickers: list[str], home: str = "", stock: str = "USD") -> list[str]:
+    """Add each benchmark's return (``<TICKER>_net`` = ``_gross``, no trading) to ``daily``.
+
+    With ``home`` (your currency), a benchmark listed in ``stock`` currency is converted with
+    the exchange rate; one listed in ``home`` currency (e.g. IWDA.AS for EUR) is kept as it is.
+    """
+    from stockml.data import fx
     from stockml.data.benchmarks import next_day_returns
 
+    dates = pd.DatetimeIndex(daily["date"])
+    fx_next = None
+    if home and home.upper() != stock.upper():
+        rate = fx.on_days(fx.rate(stock, home), dates.append(dates[-1:] + pd.offsets.BDay(1)))
+        fx_next = (rate.shift(-1) / rate - 1).iloc[:-1].to_numpy()
     added = []
     for ticker in tickers:
         name = ticker.upper()
@@ -115,6 +125,11 @@ def add_benchmarks(daily: pd.DataFrame, tickers: list[str]) -> list[str]:
                              f"({daily['date'].min().date()} -> {daily['date'].max().date()}). Update it on "
                              "the Data page.")
         r = r.fillna(0.0).to_numpy()
+        listed = fx.currency_of(name, default=stock.upper())
+        if fx_next is not None and listed == stock.upper():
+            r = fx.convert_returns(r, np.nan_to_num(fx_next))
+        elif fx_next is not None and listed != home.upper():
+            print(f"  note: {name} is listed in {listed}; not converted", flush=True)
         daily[f"{name}_gross"] = daily[f"{name}_net"] = r
         daily[f"{name}_turnover"] = daily[f"{name}_cost"] = 0.0
         added.append(name)
@@ -280,7 +295,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # 3. simple comparisons with the blended signal: top 10% and all stocks, equally weighted
     close = context.close.ffill()
     next_returns = close.shift(-1).fillna(close) / close - 1
-    cost_rate = cfg.cost_bps / 1e4
+    cost_rate = (cfg.cost_bps + (cfg.fx_cost_bps if cfg.advisor_settings().converts else 0.0)) / 1e4
     books = {name: Book() for name in ("top", "equal_weight")}
     money = {name: float(cfg.budget) for name in books}      # to charge the comparisons fixed fees
     columns = {f"{n}_{c}": np.zeros(len(dates)) for n in books for c in ("turnover", "cost", "trades", "gross", "net")}
@@ -300,7 +315,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         daily[k] = v
     names += list(books)
 
-    benchmarks = add_benchmarks(daily, cfg.benchmarks)
+    benchmarks = add_benchmarks(daily, cfg.benchmarks, cfg.home_currency, cfg.stock_currency)
     daily.to_parquet(out / "daily.parquet")
     pd.DataFrame(holdings).to_parquet(out / "weights.parquet")
 

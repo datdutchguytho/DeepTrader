@@ -34,9 +34,11 @@ ECB_DEPOSIT_RATE = [
 # Broker presets for the forms: proportional cost (spread), fixed fee, interest on cash.
 BROKERS = {
     "Trade Republic": {"cost_bps": 10.0, "fee_per_trade": 1.0, "cash_interest": "ecb",
+                       "home_currency": "EUR", "fx_cost_bps": 0.0,
                        "note": "€1 per order (external settlement cost), no commission; the spread of the "
                                "trading venue is the proportional cost (~0.05-0.2% for large US stocks, "
-                               "more for small ones); cash earns the ECB deposit rate, paid monthly."},
+                               "more for small ones); cash earns the ECB deposit rate, paid monthly. "
+                               "US stocks are bought in euros, so the dollar's swings are part of your risk."},
     "Custom": {},
 }
 

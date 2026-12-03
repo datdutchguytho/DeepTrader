@@ -166,6 +166,34 @@ and the chance of a profit is the share of paths with $P_t > 0$. Two assumptions
 Returns are added up rather than compounded, as in the advice's own simulation; over a few
 months the difference is small.
 
+## Your currency: euros for US stocks
+
+A euro investor holding US stocks earns the stock's return **and** the dollar's move against
+the euro. With *Your currency* = EUR every price is multiplied by the exchange rate of its day,
+
+$$P^{\text{EUR}}_{i,t} = P^{\text{USD}}_{i,t}\,X_t,\qquad
+1+r^{\text{EUR}}_{i,t} = (1+r^{\text{USD}}_{i,t})(1+f_t),$$
+
+where $X_t$ is euros per dollar and $f_t$ its daily change. Because the prices themselves are
+converted, everything downstream is in euros: holdings' values, realised volatility, the PCA
+risk model (the dollar shows up as a common factor of all US stocks), the simulated outcomes,
+CVaR, the outlook and the backtest. A distribution model's volatility forecast (made in
+dollars) is converted as
+
+$$\sigma^2_{\text{EUR}} = \sigma^2_{\text{USD}} + \sigma_f^2 + 2\beta_i\sigma_f^2,$$
+
+with $\sigma_f$ the exchange rate's volatility and $\beta_i$ the stock's sensitivity to it over
+the last 250 days.
+
+* **Where the rate comes from.** Data page → 📏 Benchmarks → Yahoo, ticker `EURUSD=X`
+  (dollars per euro; it is inverted automatically), or a CSV saved under that name.
+* **Conversion cost.** *Currency conversion (bps)* is added to every trade's proportional cost.
+  0 for Trade Republic: US stocks are bought in euros on its venue and the conversion is in
+  the spread. Brokers that convert automatically typically charge 15-50 bps.
+* **Benchmarks** in the Strategy Backtest are converted when they are listed in dollars (SPY,
+  URTH) and kept as they are when listed in euros (IWDA.AS, VWCE.DE).
+* The Trade Republic preset sets EUR; choose *the stocks' (USD)* to switch the conversion off.
+
 ## Limits
 
 * Prices are the last close in the dataset; real fills differ (spread, market impact).

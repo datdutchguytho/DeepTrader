@@ -73,8 +73,20 @@ class AdvisorSettings:
     scenarios: int = opt(2000, "number of simulated outcomes")
     min_trade: float = opt(0.0, "skip trades smaller than this amount (money); fixed fees make small trades "
                                 "expensive")
+    home_currency: str = opt("", "your account's currency, e.g. EUR: all money (prices, values, profit, risk) "
+                                 "is counted in it, with the exchange rate of each day; empty = the stocks' "
+                                 "currency (no conversion)")
+    stock_currency: str = opt("USD", "currency the stock prices are in")
+    fx_cost_bps: float = opt(0.0, "extra cost per trade for converting currency, in basis points (e.g. 25 at "
+                                  "brokers that convert automatically; 0 at Trade Republic, which trades US "
+                                  "stocks in euros, the conversion being in the spread)")
     seed: int = opt(0, "random seed of the simulation")
     extra: dict = field(default_factory=dict, metadata={"help": "free-form notes"})
+
+    @property
+    def converts(self) -> bool:
+        """True when the money is counted in another currency than the stocks'."""
+        return bool(self.home_currency) and self.home_currency.upper() != self.stock_currency.upper()
 
 
 # ------------------------------------------------------------------------- inputs --
@@ -221,6 +233,16 @@ class Context:
             extra = pd.concat([load_benchmark(t).rename(t) for t in self.outside], axis=1)
             extra = extra.reindex(extra.index.union(self.close.index)).ffill(limit=5).reindex(self.close.index)
             self.close = pd.concat([self.close, extra], axis=1)
+        # Your currency: every price times the exchange rate of its day, so values, returns,
+        # realised volatility and the PCA risk are all in your money. Outside holdings were
+        # saved in the stocks' currency (fetch_prices), so they convert the same way.
+        self.fx, self.fx_returns, self.local_returns = None, None, None
+        if s.converts:
+            from stockml.data import fx
+            self.local_returns = self.close.pct_change(fill_method=None)
+            self.fx = fx.on_days(fx.rate(s.stock_currency, s.home_currency), self.close.index)
+            self.fx_returns = self.fx.pct_change()
+            self.close = self.close.mul(self.fx, axis=0)
         self.returns = self.close.pct_change(fill_method=None)
         self.realised = self.returns.rolling(60, min_periods=30).std()
         splits = _splits_with_predictions(self.exp_dir, s.models[0], list(splits))
@@ -247,6 +269,21 @@ class Context:
             if not self.factorvae:
                 raise FileNotFoundError("risk_model 'factorvae' needs the factorvae model in this experiment.")
 
+    def _with_currency(self, vol: pd.Series, date, tickers: list[str], window: int = 250) -> pd.Series:
+        """A volatility forecast in the stocks' currency -> in your currency.
+
+        r_home = r_stock + f (+ a tiny product term), so
+        var_home = var_stock + var_f + 2 beta var_f, with beta the stock's sensitivity to the
+        exchange rate over the last ``window`` days.
+        """
+        f = self.fx_returns.loc[:date].tail(window)
+        var_f = float(f.var())
+        if not np.isfinite(var_f) or var_f <= 0:
+            return vol
+        local = self.local_returns.loc[f.index].reindex(columns=tickers)
+        beta = local.apply(lambda col: col.cov(f)).fillna(0.0) / var_f
+        return np.sqrt(np.maximum(vol ** 2 + var_f + 2 * beta * var_f, 1e-10))
+
     def market(self, date, held: list[str] = ()) -> Market:
         s, date = self.s, pd.Timestamp(date)
         signal = self.signal.loc[date].dropna()
@@ -271,6 +308,13 @@ class Context:
             vol = self.vol_tables["std"].reindex(index=[date], columns=tickers).iloc[0].fillna(vol)
             df = self.vol_tables["df"].reindex(index=[date], columns=tickers).iloc[0].fillna(np.inf).clip(lower=2.5)
             notes.append(f"volatility and tails from {s.vol_model}")
+            if self.fx is not None:
+                vol = self._with_currency(vol, date, tickers)
+        if self.fx is not None:
+            fx_vol = float(self.fx_returns.loc[:date].tail(60).std() * np.sqrt(252))
+            notes.append(f"money in {s.home_currency.upper()}: prices converted at "
+                         f"{self.fx.loc[date]:.4f} {s.home_currency.upper()} per {s.stock_currency.upper()}; "
+                         f"the exchange rate's volatility ({fx_vol:.1%} a year) is part of the risk")
 
         if self.mean_tables is not None:
             loc = self.mean_tables["loc"].reindex(index=[date], columns=tickers).iloc[0].fillna(0.0)
@@ -486,7 +530,7 @@ class Trader:
         if self.capital <= 0:
             raise ValueError("Nothing to invest: add a budget or current holdings.")
         self.current = self.current_shares * self.price / self.capital
-        self.cost = s.cost_bps / 1e4
+        self.cost = (s.cost_bps + (s.fx_cost_bps if s.converts else 0.0)) / 1e4
         self.scenarios = scenarios
         # Room for fees so the trades stay affordable: invest at most (capital - expected fees).
         self.invested = max(1.0 - 2 * self.cost - s.fee_per_trade * min(len(self.price), 50) / self.capital, 0.5)

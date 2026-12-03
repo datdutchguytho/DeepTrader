@@ -42,11 +42,12 @@ SUGGESTED = {
     "QQQ": "Nasdaq-100 (Invesco, USD)",
     "IWDA.AS": "MSCI World (iShares Core, EUR, Amsterdam; Yahoo only)",
     "VWCE.DE": "FTSE All-World (Vanguard, EUR, Xetra; Yahoo only)",
+    "EURUSD=X": "exchange rate: dollars per euro (Yahoo only), needed to count the money in euros",
 }
 
 
 def _path(ticker: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9^._\-]+", ticker):
+    if not re.fullmatch(r"[A-Za-z0-9^._=\-]+", ticker):
         raise ValueError(f"Not a valid ticker: {ticker!r}")
     return BENCHMARKS_DIR / f"{ticker.upper().replace('^', '_')}.parquet"
 

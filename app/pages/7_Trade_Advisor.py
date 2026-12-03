@@ -8,6 +8,7 @@ import streamlit as st
 
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 from stockml.dashboard import charts, loaders
+from stockml.dashboard import ui
 from stockml.dashboard.ui import page_setup, pick_experiment, show
 from stockml.portfolio import advisor, broker_import
 from stockml.portfolio.advisor import AdvisorSettings
@@ -142,6 +143,8 @@ cash_rate = c[3].number_input("Interest on cash (% per year)", 0.0, 20.0, round(
 allow_cash = c[0].checkbox("Allow cash", True, help=spec["allow_cash"])
 whole_shares = c[1].checkbox("Whole shares", True, help=spec["whole_shares"])
 confidence = c[2].checkbox("MC-dropout confidence", False, help=spec["confidence"])
+home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, spec["home_currency"], spec["fx_cost_bps"],
+                                              key=f"advisor_{broker}")
 
 # ------------------------------------------------------------ 4 · current holdings --
 st.subheader("4 · Current portfolio (optional)")
@@ -248,7 +251,8 @@ with typed:
 settings = AdvisorSettings(
     models=models, method=method, budget=budget, cost_bps=cost_bps, fee_per_trade=fee, horizon_days=int(horizon),
     max_volatility=max_vol, max_cvar=max_cvar, max_weight=max_weight, allow_cash=allow_cash, cash_rate=cash_rate,
-    whole_shares=whole_shares, candidates=int(candidates), vol_model=vol_model, mean_model=mean_model,
+    whole_shares=whole_shares, candidates=int(candidates),
+    home_currency=home_currency, fx_cost_bps=fx_cost, vol_model=vol_model, mean_model=mean_model,
     risk_model=risk_model, confidence=confidence, min_trade=min_trade)
 
 if st.button("🧮 Optimise", type="primary"):

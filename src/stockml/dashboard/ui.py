@@ -101,3 +101,27 @@ def scale_picker(key: str, options: tuple[str, ...] = ("linear", "log"), default
                                        "goes to 0 or below, it is shown as the distance above its lowest "
                                        "value). zoom: fit the axis to the validation curve.")
     return choice or default
+
+
+def currency_controls(columns, preset: dict, help_home: str, help_cost: str, key: str) -> tuple[str, float]:
+    """'Your currency' and its conversion cost; warns when the exchange rate isn't saved yet.
+
+    Returns (home currency or "" for no conversion, fx cost in bps).
+    """
+    from stockml.data import fx
+
+    options = ["", *fx.CURRENCIES]
+    default = preset.get("home_currency", "")
+    home = columns[0].selectbox("Your currency", options, index=options.index(default),
+                                format_func=lambda c: c or "the stocks' (USD)", help=help_home, key=f"{key}_home")
+    fx_cost = columns[1].number_input("Currency conversion (bps)", 0.0, 200.0, float(preset.get("fx_cost_bps", 0.0)),
+                                      help=help_cost, key=f"{key}_fxcost", disabled=home in ("", "USD"))
+    if home and home != "USD":
+        try:
+            rate = fx.rate("USD", home)
+            columns[2].caption(f"Exchange rate saved up to {rate.index.max():%Y-%m-%d} "
+                               f"({rate.iloc[-1]:.4f} {home} per USD).")
+        except FileNotFoundError:
+            columns[2].warning(f"Save the exchange rate {fx.pair('USD', home)} on the Data page "
+                               "(📏 Benchmarks → Yahoo) first.")
+    return home, fx_cost

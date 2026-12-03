@@ -13,6 +13,7 @@ from stockml import jobs
 from stockml.dashboard import charts, loaders
 from stockml.timefmt import format_duration
 from stockml.data import benchmarks as bench
+from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
 from stockml.portfolio.backtest import write_progress
 from stockml.portfolio.config import PortfolioConfig
@@ -193,6 +194,8 @@ with tab_new:
                                        help=help_of("cash_interest"))
         cash_rate = c[1].number_input("Fixed rate (% per year)", 0.0, 20.0, 2.5, step=0.25,
                                       help="only used with 'fixed rate'") / 100
+        home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, help_of("home_currency"),
+                                                      help_of("fx_cost_bps"), key=f"bt_{broker}")
 
         method = st.radio("Method", ["deterministic", "probabilistic"], horizontal=True, help=help_of("method"),
                           index=0)
@@ -235,6 +238,7 @@ with tab_new:
                 each_model=each_model, rebalance_every=rebalance_every, method=method, budget=budget,
                 cost_bps=cost_bps, fee_per_trade=fee, max_volatility=max_vol, max_cvar=max_cvar,
                 max_weight=max_weight, allow_cash=allow_cash, cash_interest=cash_interest, cash_rate=cash_rate,
+                home_currency=home_currency, fx_cost_bps=fx_cost,
                 whole_shares=whole_shares, candidates=int(candidates),
                 vol_model=vol_model if method == "probabilistic" else "",
                 mean_model=mean_model if method == "probabilistic" and mean_model != "blended scores" else "",

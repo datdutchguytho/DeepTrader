@@ -98,7 +98,8 @@ the original paper, and the references.
 * **Trade Advisor**: what to buy and sell now: the best portfolio for your budget, trading costs and
   current holdings, imported from Trade Republic or another broker, ETFs you hold outside the
   dataset included (deterministic mean-variance, or probabilistic CVaR on simulated
-  fat-tailed outcomes), whether switching pays, and the orders. See [docs/optimiser.md](docs/optimiser.md);
+  fat-tailed outcomes), whether switching pays, the orders, and the chance of a profit over
+  1 week to 6 months; all in euros if you like, with the dollar's swings in the risk. See [docs/optimiser.md](docs/optimiser.md);
   exactly how it optimises, and alternatives: [docs/optimisation.md](docs/optimisation.md).
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,

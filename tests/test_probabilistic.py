@@ -364,3 +364,45 @@ def test_outlook_takes_fat_tails_from_a_distribution_model(experiment):
     assert np.allclose(market.mu, result["market"].mu)          # same centre
     assert not np.allclose(market.vol, result["market"].vol)    # risk from the model
     assert outlook_market(experiment, s, result, {}, "") is result["market"]
+
+
+def test_money_in_your_own_currency(experiment, tmp_path, monkeypatch):
+    from stockml.data import benchmarks, fx
+    from stockml.portfolio.advisor import AdvisorSettings, Context
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+
+    monkeypatch.setattr(benchmarks, "BENCHMARKS_DIR", tmp_path / "benchmarks")
+    close = pd.read_parquet(experiment / "prices.parquet").pivot(index="date", columns="ticker", values="close")
+    days = close.index
+    rng = np.random.default_rng(1)
+    eurusd = pd.Series(1.10 * np.exp(np.cumsum(rng.normal(0, 0.006, len(days)))), index=days)   # USD per EUR
+    benchmarks.save_benchmark("EURUSD=X", pd.DataFrame({"date": days, "close": eurusd.to_numpy()}), "test")
+    # either direction works: EURUSD=X is inverted to euros per dollar
+    assert np.allclose(fx.rate("USD", "EUR").to_numpy(), 1 / eurusd.to_numpy())
+    with pytest.raises(FileNotFoundError, match="GBPUSD=X"):
+        fx.rate("USD", "GBP")
+
+    plain = Context(experiment, AdvisorSettings(models=["reversal"]))
+    euro = Context(experiment, AdvisorSettings(models=["reversal"], home_currency="EUR"))
+    assert np.allclose(euro.close.to_numpy(), plain.close.mul(1 / eurusd, axis=0).to_numpy(), equal_nan=True)
+    # the currency adds risk: realised volatility in euros is higher (the rate is independent here)
+    date = days[-5]
+    assert euro.market(date).vol.mean() > plain.market(date).vol.mean()
+    assert any("money in EUR" in n for n in euro.market(date).notes)
+
+    # backtest values in euros; a USD benchmark is converted, a euro-listed one is not
+    for name in ("SPY", "IWDA.AS"):
+        index = (1 + close.pct_change(fill_method=None).mean(axis=1).fillna(0)).cumprod() * 100
+        benchmarks.save_benchmark(name, pd.DataFrame({"date": days, "close": index.to_numpy()}), "test")
+    runs = {}
+    for home in ("", "EUR"):
+        cfg = PortfolioConfig(name=f"fx_{home or 'usd'}", models=["reversal"], max_weight=0.3, rebalance_every=5,
+                              last_days=40, benchmarks=["SPY", "IWDA.AS"], home_currency=home)
+        runs[home] = pd.read_parquet(run_portfolio(experiment, cfg) / "daily.parquet")
+    usd, eur = runs[""], runs["EUR"]
+    f = (1 / eurusd).shift(-1) / (1 / eurusd) - 1
+    expected = fx.convert_returns(usd["SPY_net"].to_numpy(), f.reindex(usd["date"]).fillna(0).to_numpy())
+    assert np.allclose(eur["SPY_net"], expected)
+    assert np.allclose(eur["IWDA.AS_net"], usd["IWDA.AS_net"])
+    assert not np.allclose(eur["equal_weight_net"], usd["equal_weight_net"])
