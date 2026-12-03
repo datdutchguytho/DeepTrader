@@ -1,0 +1,55 @@
+# OVERNIGHT: every model on the 50 large US stocks, cheapest first, the slow zero-shot models last.
+# Each model runs in its own process: one failing (e.g. Kronos not installed) does not stop the rest.
+# Run on a Mac without it falling asleep (plugged in, lid open):
+#   caffeinate -i -s python -m stockml.run --config configs/overnight.yaml 2>&1 | tee runs/overnight.log
+# Then open the dashboard in the morning: Monitor / Results, experiment "overnight_<date>".
+# Time on an Apple-silicon MacBook (device auto = the GPU): about 2-4 hours in total.
+name: overnight
+
+data:
+  source: dataset
+  dataset: us_large_cap_50
+  lookback: 20
+  # Fixed dates make results comparable across runs.
+  train_end: "2019-12-31"
+  valid_end: "2021-12-31"       # test = 2022 onwards
+  embargo_days: 1
+
+train:
+  epochs: 30
+  batch_size: 16
+  lr: 0.0005
+  weight_decay: 0.0001
+  patience: 6
+  loss: mse
+  device: auto
+
+backtest:
+  top_frac: 0.2                 # with 50 stocks: long 10, short 10
+  cost_bps: 5
+  n_quantiles: 5
+
+models:
+  # baselines and trees: minutes
+  random: {}
+  historical_mean: {}
+  momentum: {}
+  reversal: {}
+  lightgbm: {}
+  # risk models (forecast volatility and tails; used by the probabilistic method)
+  ewma_vol: {}
+  garch: {}
+  # neural networks: ~5-20 minutes each
+  gru: {hidden_size: 32, dropout: 0.2}
+  lstm: {hidden_size: 32, dropout: 0.2}
+  gru_t: {hidden_size: 32, dropout: 0.2}
+  factorvae: {}
+  itransformer: {d_model: 32, n_layers: 1, dropout: 0.2}
+  dtml: {hidden_size: 32, dropout: 0.2}
+  master: {d_model: 32, dropout: 0.5}
+  cross_attention: {hidden_size: 32, dropout: 0.2}
+  cross_attention_off: {hidden_size: 32, dropout: 0.2}
+  # zero-shot foundation models (pip install -e ".[pretrained]"; Kronos also needs
+  # git clone https://github.com/shiyu-coder/Kronos external/Kronos). Slowest, so last.
+  chronos: {model_id: amazon/chronos-bolt-small, max_days: 250}
+  kronos: {model_id: NeoQuasar/Kronos-small, max_days: 60}
