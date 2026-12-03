@@ -9,7 +9,7 @@ import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 from stockml import jobs
 from stockml.dashboard import charts, loaders
 from stockml.data import benchmarks as bench
-from stockml.dashboard.ui import frame, page_setup, pick_experiment, show
+from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
 from stockml.portfolio.backtest import write_progress
 from stockml.portfolio.config import PortfolioConfig
 from stockml.portfolio.rates import BROKERS
@@ -349,11 +349,12 @@ with tab_results:
                 launch(cfg)
                 st.rerun()
 
+    value_scale = scale_picker("backtest_value_scale", label="Value axis")
     left, right = st.columns(2)
     with left:
-        show(charts.wealth(daily, strategies, "net"))
+        show(charts.y_scale(charts.wealth(daily, strategies, "net"), value_scale))
     with right:
-        show(charts.wealth(daily, strategies, "gross"))
+        show(charts.y_scale(charts.wealth(daily, strategies, "gross"), value_scale))
     left, right = st.columns(2)
     with left:
         show(charts.portfolio_drawdowns(daily, strategies))

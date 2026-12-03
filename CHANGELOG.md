@@ -2,6 +2,10 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Y-axis switch** on the Monitor page (losses, gradient norm): linear, log, or *zoom on
+  validation* (fits the axis to the validation loss). Log works for losses that go to 0 or
+  below by showing the distance above the lowest value. Learning rate is always on a log
+  axis. Strategy Backtest: linear / log for the value charts.
 * Fix: the IC over the holding period (and the automatic selection) used returns after the
   end of the validation period, i.e. from the test period, for the last `horizon` days.
   Lags measured on fewer than 60 validation days now count as 0.

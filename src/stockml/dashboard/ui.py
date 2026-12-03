@@ -86,3 +86,14 @@ def frame(path: Path) -> pd.DataFrame:
 
 def show(fig, **kwargs) -> None:
     st.plotly_chart(fig, width="stretch", theme="streamlit", **kwargs)
+
+
+def scale_picker(key: str, options: tuple[str, ...] = ("linear", "log"), default: str = "linear",
+                 label: str = "Y axis") -> str:
+    """A small linear / log (/ zoom) switch for charts; remembered per key."""
+    labels = {"linear": "linear", "log": "log", "zoom": "zoom on validation"}
+    choice = st.segmented_control(label, list(options), default=default, key=key, format_func=labels.get,
+                                  help="log: see small changes when values span a wide range (if a curve "
+                                       "goes to 0 or below, it is shown as the distance above its lowest "
+                                       "value). zoom: fit the axis to the validation curve.")
+    return choice or default

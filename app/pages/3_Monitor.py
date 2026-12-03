@@ -10,7 +10,7 @@ import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 
 from stockml import jobs
 from stockml.dashboard import charts, loaders
-from stockml.dashboard.ui import STAGE_ICONS, page_setup, pick_experiment, show, status_table
+from stockml.dashboard.ui import STAGE_ICONS, page_setup, pick_experiment, scale_picker, show, status_table
 
 page_setup("Monitor", "📡", "Step 3 of 3: what the experiment is doing right now. Finished models appear "
                            "on the Results page.")
@@ -112,15 +112,17 @@ def details() -> None:
     run_dir, e = exp_dir / model, epochs[model]
     steps = loaders.read_jsonl(run_dir / "steps.jsonl")
 
+    loss_scale = scale_picker("monitor_loss_scale", ("linear", "log", "zoom"), default="log",
+                              label="Loss axis")
     left, right = st.columns(2)
     with left:
         if not steps.empty:
-            show(charts.step_losses(steps, model))
+            show(charts.y_scale(charts.step_losses(steps, model), "log" if loss_scale == "log" else "linear"))
         else:
             st.info("LightGBM logs one point per 10 boosting rounds, shown on the right.")
     with right:
         if not e.empty:
-            show(charts.learning_curves(e, model))
+            show(charts.y_scale(charts.learning_curves(e, model), loss_scale, focus="validation"))
         else:
             st.info("The first epoch is still running; per-epoch curves appear when it ends.")
 
@@ -136,12 +138,14 @@ def details() -> None:
                                yaxis_title="correlation", unified=True))
         with right:
             if "lr" in e:
-                show(charts.lines({model: e.set_index("epoch")["lr"]}, f"{model}: learning rate "
-                                  "(halved when validation stops improving)", "learning rate"))
+                show(charts.y_scale(charts.lines({model: e.set_index("epoch")["lr"]}, f"{model}: learning rate "
+                                                 "(halved when validation stops improving)", "learning rate"),
+                                    "log"))
     if not steps.empty and "grad_norm" in steps:
         left, right = st.columns(2)
         with left:
-            show(charts.step_losses(steps, model, column="grad_norm"))
+            show(charts.y_scale(charts.step_losses(steps, model, column="grad_norm"),
+                                "log" if loss_scale == "log" else "linear"))
         with right:
             if "epoch_time" in e:
                 show(charts.bar(e.set_index("epoch")["epoch_time"], f"{model}: seconds per epoch",

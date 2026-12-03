@@ -76,6 +76,44 @@ def lines(frames: dict[str, pd.Series], title: str, y_title: str, percent: bool 
                    yaxis_tickformat=".0%" if percent else None)
 
 
+Y_SCALES = ["linear", "log", "zoom"]
+
+
+def y_scale(fig: go.Figure, scale: str = "linear", focus: str | None = None) -> go.Figure:
+    """Change the y axis of a line chart.
+
+    * ``linear``: unchanged.
+    * ``log``: logarithmic. Losses can be zero or negative (IC loss, log-likelihood), which a
+      log axis cannot show; then every curve is drawn as its distance above the lowest value
+      (minus a small margin), so improvements near the minimum stay visible, and the axis
+      title says so.
+    * ``zoom``: fit the y range to the trace named ``focus`` (e.g. the validation loss), so a
+      curve on a different scale (training loss) doesn't flatten it.
+    """
+    traces = [t for t in fig.data if getattr(t, "y", None) is not None and len(t.y)]
+    if scale == "log" and traces:
+        values = np.concatenate([np.asarray(t.y, dtype=float) for t in traces])
+        values = values[np.isfinite(values)]
+        if len(values) and values.min() <= 0:
+            spread = float(values.max() - values.min()) or 1.0
+            floor = float(values.min()) - 0.01 * spread
+            for t in traces:
+                t.y = np.asarray(t.y, dtype=float) - floor
+            title = fig.layout.yaxis.title.text or "value"
+            fig.update_yaxes(title_text=f"{title} − ({floor:.4g}), log")
+        fig.update_yaxes(type="log")
+    elif scale == "zoom":
+        chosen = [t for t in traces if t.name == focus] or traces[-1:]
+        if chosen:
+            values = np.asarray(chosen[0].y, dtype=float)
+            values = values[np.isfinite(values)]
+            if len(values):
+                low, high = float(values.min()), float(values.max())
+                pad = 0.08 * (high - low or abs(high) or 1.0)
+                fig.update_yaxes(range=[low - pad, high + pad])
+    return fig
+
+
 # --------------------------------------------------------------------- data page --
 def candlestick(prices: pd.DataFrame, ticker: str) -> go.Figure:
     df = prices[prices["ticker"] == ticker].set_index("date")

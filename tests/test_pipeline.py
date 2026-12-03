@@ -194,3 +194,19 @@ def test_stooq_import_reports_why_stocks_are_missing(tmp_path, monkeypatch, caps
     saved = json.loads((tmp_path / "datasets" / "s" / "meta.json").read_text())
     assert saved["candidates"] == 2 and saved["removed"]["same ticker in another folder"] == 1
     assert "only 2 qualify" in capsys.readouterr().out
+
+
+def test_y_scale_handles_negative_losses():
+    import plotly.graph_objects as go
+    from stockml.dashboard.charts import y_scale
+
+    fig = go.Figure([go.Scatter(x=[1, 2, 3], y=[-0.01, -0.05, -0.06], name="train"),
+                     go.Scatter(x=[1, 2, 3], y=[-0.02, -0.03, -0.031], name="validation")])
+    fig.update_yaxes(title_text="loss")
+    y_scale(fig, "log")
+    assert fig.layout.yaxis.type == "log" and min(min(t.y) for t in fig.data) > 0
+    fig = go.Figure([go.Scatter(x=[1, 2], y=[5.0, 1.0], name="train"),
+                     go.Scatter(x=[1, 2], y=[1.2, 1.1], name="validation")])
+    y_scale(fig, "zoom", focus="validation")
+    low, high = fig.layout.yaxis.range
+    assert 1.0 < low < 1.1 and 1.2 < high < 1.3
