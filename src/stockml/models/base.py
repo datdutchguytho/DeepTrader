@@ -1,4 +1,10 @@
-"""The two interfaces every model implements.
+"""The interface every model implements (``StockNet`` for neural networks is in ``stocknet.py``).
+
+This module must not import PyTorch: LightGBM runs in a process without it (on
+macOS, PyTorch and LightGBM ship different OpenMP runtimes that crash when loaded
+together).
+
+The two interfaces:
 
 ``Predictor`` is what the experiment runner talks to. Anything that can be
 fitted on the training days and then score each stock on a given day is a
@@ -15,8 +21,6 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 import numpy as np
-import torch
-from torch import nn
 
 from stockml.data.dataset import MarketData
 
@@ -36,25 +40,4 @@ class Predictor(ABC):
 
     def insights(self) -> dict[str, np.ndarray]:
         """Optional extras for the dashboard (attention maps, feature importance...)."""
-        return {}
-
-
-class StockNet(nn.Module):
-    """Base class for neural networks that score all stocks of a day at once.
-
-    forward(x, market, mask) -> scores
-        x      : (B, N, L, F)  stock features for B days, N stocks, L lookback days
-        market : (B, L, M)     market features
-        mask   : (B, N)        True for stocks that exist on that day
-        scores : (B, N)
-    """
-
-    def forward(self, x: torch.Tensor, market: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-        raise NotImplementedError
-
-    def insight_tensors(self) -> dict[str, torch.Tensor]:
-        """Interpretability tensors from the *last* forward pass, each with a leading
-        batch dimension B. The trainer averages them over the test set. Examples:
-        ``stock_attention`` (B, N, N), ``temporal_attention`` (B, L), ``feature_gate`` (B, F).
-        """
         return {}

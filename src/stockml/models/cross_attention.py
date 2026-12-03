@@ -31,7 +31,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from stockml.models.base import StockNet
+from stockml.models.stocknet import StockNet
 from stockml.models.layers import AttentionBlock, flatten_stocks
 
 

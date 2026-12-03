@@ -11,6 +11,9 @@ Shapes used everywhere in this project::
     label          : (T, N)      cross-sectionally standardised next-day return (training target)
     mask           : (T, N)      True where the stock trades and has a label
 
+This module does not import PyTorch (the torch ``DailyDataset`` lives in
+``training/trainer.py``), so LightGBM can run without loading it.
+
 One training sample = one trading day t with **all** stocks:
 
     x      : (N, L, F)  features of days t-L+1 ... t
@@ -25,8 +28,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-import torch
-from torch.utils.data import Dataset
 
 from stockml.config import DataConfig
 from stockml.data import features as feat
@@ -145,20 +146,3 @@ def _standardise_market_features(data: MarketData) -> None:
     mean, std = np.nanmean(train, axis=0), np.nanstd(train, axis=0)
     z = (data.market_features - mean) / np.where(std > 1e-12, std, 1.0)
     data.market_features = np.nan_to_num(np.clip(z, -5, 5)).astype(np.float32)
-
-
-class DailyDataset(Dataset):
-    """PyTorch view of ``MarketData``: item k is the full cross-section of one day."""
-
-    def __init__(self, data: MarketData, split: str):
-        self.data = data
-        self.day_indices = data.splits[split]
-
-    def __len__(self) -> int:
-        return len(self.day_indices)
-
-    def __getitem__(self, k: int) -> dict[str, torch.Tensor]:
-        t = int(self.day_indices[k])
-        sample = {name: torch.as_tensor(value) for name, value in self.data.window(t).items()}
-        sample["day"] = torch.tensor(t)
-        return sample

@@ -93,6 +93,16 @@ configs/*.yaml ─► stockml.run ─► data (features, splits) ─► each mod
 Training, logging, evaluation and all dashboard pages work automatically. Return
 attention maps from `insight_tensors()` to see them on the Model Insights page.
 
+## Troubleshooting
+
+* **`OMP: Error #15 ... libomp.dylib already initialized` (macOS).** PyTorch and LightGBM
+  each ship an OpenMP runtime, and loading both in one process aborts. `stockml.run`
+  therefore trains every model in its own process, and the LightGBM process never imports
+  PyTorch (`tests/test_pipeline.py` checks this). If you import both yourself (e.g. in a
+  notebook), restart the kernel between them rather than setting `KMP_DUPLICATE_LIB_OK`.
+* **A model shows `failed` in the dashboard.** The Training page shows the error and the
+  traceback. The other models keep running.
+
 ## Tests
 
 ```bash

@@ -8,6 +8,7 @@ rest of the code can write ``cfg.train.lr`` instead of ``cfg["train"]["lr"]``.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
+import json
 from pathlib import Path
 from typing import Any
 
@@ -102,14 +103,21 @@ def _build(cls, values: dict[str, Any] | None):
         default = known[name].default_factory() if callable(known[name].default_factory) else None
         if default is not None and hasattr(default, "__dataclass_fields__"):
             kwargs[name] = _build(type(default), value)
+        elif isinstance(value, str) and isinstance(known[name].default, float):
+            kwargs[name] = float(value)  # YAML reads "1e-5" (no dot) as text
         else:
             kwargs[name] = value
     return cls(**kwargs)
 
 
 def load_config(path: str | Path) -> ExperimentConfig:
+    """Read a YAML config (``configs/*.yaml``) or a ``config.json`` saved by a run."""
     with open(path) as f:
-        raw = yaml.safe_load(f) or {}
+        raw = json.load(f) if str(path).endswith(".json") else (yaml.safe_load(f) or {})
+    return config_from_dict(raw)
+
+
+def config_from_dict(raw: dict[str, Any]) -> ExperimentConfig:
     cfg = _build(ExperimentConfig, raw)
     # ``models`` may be written as a plain list in YAML: [lstm, gru, ...]
     if isinstance(cfg.models, list):

@@ -2,67 +2,60 @@
 
 To add a neural network:
   1. write a ``StockNet`` subclass in its own module (copy ``rnn.py`` as a template);
-  2. add one line to ``NEURAL_NETS`` below;
+  2. add one line to ``NEURAL_NETS`` below: "name": ("module:ClassName", {default params});
   3. add the name (and hyper-parameters) to the ``models:`` section of a config.
+
+Classes are referred to by "module:Class" strings and imported only when a model is
+built. This keeps PyTorch out of processes that only need LightGBM (on macOS, the
+two libraries ship different OpenMP runtimes that crash when loaded together).
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import importlib
+from typing import Any
 
 import numpy as np
 
 from stockml.config import TrainConfig
 from stockml.data.dataset import MarketData
-from stockml.models.base import Predictor, StockNet
-from stockml.models.baselines import HistoricalMean, Momentum, RandomScores, ShortTermReversal
-from stockml.models.cross_attention import CrossStockAttention
-from stockml.models.dtml import DTML
-from stockml.models.itransformer import ITransformer
-from stockml.models.lightgbm_model import LightGBMModel
-from stockml.models.master import MASTER
-from stockml.models.rnn import RecurrentNet
+from stockml.models.base import Predictor
 
-# name -> (network class, default hyper-parameters)
-NEURAL_NETS: dict[str, tuple[type[StockNet], dict[str, Any]]] = {
-    "lstm": (RecurrentNet, {"cell": "lstm"}),
-    "gru": (RecurrentNet, {"cell": "gru"}),
-    "itransformer": (ITransformer, {}),
-    "dtml": (DTML, {}),
-    "master": (MASTER, {}),
-    "cross_attention": (CrossStockAttention, {"use_cross_attention": True}),
-    "cross_attention_off": (CrossStockAttention, {"use_cross_attention": False}),
+# name -> ("module:Class", default hyper-parameters). Neural networks share the Trainer.
+NEURAL_NETS: dict[str, tuple[str, dict[str, Any]]] = {
+    "lstm": ("stockml.models.rnn:RecurrentNet", {"cell": "lstm"}),
+    "gru": ("stockml.models.rnn:RecurrentNet", {"cell": "gru"}),
+    "itransformer": ("stockml.models.itransformer:ITransformer", {}),
+    "dtml": ("stockml.models.dtml:DTML", {}),
+    "master": ("stockml.models.master:MASTER", {}),
+    "cross_attention": ("stockml.models.cross_attention:CrossStockAttention", {"use_cross_attention": True}),
+    "cross_attention_off": ("stockml.models.cross_attention:CrossStockAttention", {"use_cross_attention": False}),
 }
 
-
-def _pretrained(kind: str) -> Callable[..., Predictor]:
-    # Imported lazily so the heavy optional dependencies are only needed when used.
-    def build(**params):
-        if kind == "chronos":
-            from stockml.models.pretrained.chronos_model import ChronosModel
-            return ChronosModel(**params)
-        from stockml.models.pretrained.kronos_model import KronosModel
-        return KronosModel(**params)
-    return build
-
-
-OTHER_PREDICTORS: dict[str, Callable[..., Predictor]] = {
-    "random": RandomScores,
-    "historical_mean": HistoricalMean,
-    "momentum": Momentum,
-    "reversal": ShortTermReversal,
-    "lightgbm": LightGBMModel,
-    "chronos": _pretrained("chronos"),
-    "kronos": _pretrained("kronos"),
+# Everything else implements ``Predictor`` directly.
+OTHER_PREDICTORS: dict[str, str] = {
+    "random": "stockml.models.baselines:RandomScores",
+    "historical_mean": "stockml.models.baselines:HistoricalMean",
+    "momentum": "stockml.models.baselines:Momentum",
+    "reversal": "stockml.models.baselines:ShortTermReversal",
+    "lightgbm": "stockml.models.lightgbm_model:LightGBMModel",
+    "chronos": "stockml.models.pretrained.chronos_model:ChronosModel",
+    "kronos": "stockml.models.pretrained.kronos_model:KronosModel",
 }
 
 ALL_MODELS = [*OTHER_PREDICTORS, *NEURAL_NETS]
 
 
+def load_class(path: str) -> type:
+    """Import "package.module:ClassName" and return the class."""
+    module, name = path.split(":")
+    return getattr(importlib.import_module(module), name)
+
+
 class NeuralPredictor(Predictor):
     """Adapts any ``StockNet`` to the ``Predictor`` interface using the shared Trainer."""
 
-    def __init__(self, name: str, net_class: type[StockNet], params: dict[str, Any], train_cfg: TrainConfig):
+    def __init__(self, name: str, net_class: type, params: dict[str, Any], train_cfg: TrainConfig):
         self.name, self.net_class, self.params, self.train_cfg = name, net_class, params, train_cfg
         self._insights: dict[str, np.ndarray] = {}
 
@@ -98,10 +91,10 @@ class NeuralPredictor(Predictor):
 
 def build_predictor(name: str, params: dict[str, Any], train_cfg: TrainConfig) -> Predictor:
     if name in NEURAL_NETS:
-        net_class, defaults = NEURAL_NETS[name]
-        return NeuralPredictor(name, net_class, {**defaults, **params}, train_cfg)
+        path, defaults = NEURAL_NETS[name]
+        return NeuralPredictor(name, load_class(path), {**defaults, **params}, train_cfg)
     if name in OTHER_PREDICTORS:
-        predictor = OTHER_PREDICTORS[name](**params)
+        predictor = load_class(OTHER_PREDICTORS[name])(**params)
         predictor.name = name
         return predictor
     raise ValueError(f"Unknown model '{name}'. Available: {ALL_MODELS}")

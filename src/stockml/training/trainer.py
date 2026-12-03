@@ -16,13 +16,30 @@ import time
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 
 from stockml.config import TrainConfig
-from stockml.data.dataset import DailyDataset, MarketData
+from stockml.data.dataset import MarketData
 from stockml.evaluation.metrics import daily_ic
-from stockml.models.base import StockNet
+from stockml.models.stocknet import StockNet
 from stockml.training.run_logger import RunLogger
+
+
+class DailyDataset(Dataset):
+    """PyTorch view of ``MarketData``: item k is the full cross-section of one day."""
+
+    def __init__(self, data: MarketData, split: str):
+        self.data = data
+        self.day_indices = data.splits[split]
+
+    def __len__(self) -> int:
+        return len(self.day_indices)
+
+    def __getitem__(self, k: int) -> dict[str, torch.Tensor]:
+        t = int(self.day_indices[k])
+        sample = {name: torch.as_tensor(value) for name, value in self.data.window(t).items()}
+        sample["day"] = torch.tensor(t)
+        return sample
 
 
 def masked_mse(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:

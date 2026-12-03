@@ -10,7 +10,7 @@ from stockml.data import features as feat
 from stockml.data.dataset import build_market_data
 from stockml.data.synthetic import make_synthetic_market
 from stockml.evaluation import evaluate
-from stockml.models.registry import NEURAL_NETS, build_predictor
+from stockml.models.registry import NEURAL_NETS, build_predictor, load_class
 from stockml.training.run_logger import RunLogger
 
 
@@ -67,8 +67,8 @@ def test_window_shapes(data):
 
 @pytest.mark.parametrize("name", list(NEURAL_NETS))
 def test_neural_nets_forward_and_mask(name, data):
-    net_class, defaults = NEURAL_NETS[name]
-    net = net_class(n_features=9, n_market_features=7, n_stocks=data.n_stocks, lookback=data.lookback,
+    path, defaults = NEURAL_NETS[name]
+    net = load_class(path)(n_features=9, n_market_features=7, n_stocks=data.n_stocks, lookback=data.lookback,
                     **defaults)
     x = torch.randn(2, data.n_stocks, data.lookback, 9)
     market = torch.randn(2, data.lookback, 7)
@@ -96,3 +96,22 @@ def test_perfect_scores_give_perfect_rank_ic(data):
     days = data.splits["test"]
     result = evaluate(data.label_raw[days].copy(), data, "test", BacktestConfig())
     assert result["summary"]["rank_ic"] > 0.99
+
+
+def test_lightgbm_path_does_not_import_torch():
+    """On macOS, torch + LightGBM in one process crash (two OpenMP runtimes).
+    The LightGBM worker must therefore never import torch."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from stockml.config import DataConfig, SyntheticConfig, TrainConfig\n"
+        "from stockml.data.dataset import build_market_data\n"
+        "from stockml.models import build_predictor\n"
+        "import stockml.run, stockml.evaluation\n"
+        "p = build_predictor('lightgbm', {}, TrainConfig())\n"
+        "assert 'torch' not in sys.modules, 'torch was imported'\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
