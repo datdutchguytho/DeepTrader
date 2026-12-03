@@ -50,42 +50,54 @@ covariance = B Fᵀ F Bᵀ + diag(specific variance)
 * `factorvae`: the factor exposures and stock-specific risk predicted by the FactorVAE
   model for each day.
 
-## 4 · Optimiser (`optimizer.py`, cvxpy)
+## 4 · Decision (`advisor.py`, cvxpy): the same as the Optimiser page
 
-```
-maximise   αᵀw − risk_aversion × wᵀΣw − cost × |w − w_current| / holding days
-```
+The backtest **replays the Optimiser's own decision** on every rebalance day of the test
+period, in money. There is one engine; the Optimiser page runs it once on the newest day,
+the Portfolio page runs it on every rebalance day of the past.
 
-| Style | Constraints |
-|---|---|
-| `long_only` | w ≥ 0, Σw = 1, w ≤ `max_weight` |
-| `long_short` | Σw = 0, Σ\|w\| ≤ `gross_exposure`, \|w\| ≤ `max_weight` |
+On each rebalance day *d*:
 
-* The cost term makes the optimiser trade only when the expected gain exceeds the cost.
-  It is divided by the expected holding period (`rebalance_every`), because the gain of
-  a trade is earned on every day the position is held.
-* `rebalance_every` defaults to 1 (daily), because the models predict one day ahead. On
-  `probabilistic.yaml`, `cross_attention` alone, long-short: daily rebalancing gave a net
-  Sharpe of 3.3 (the naive top/bottom 10% portfolio: 2.0, with 2.4× the turnover);
-  weekly rebalancing lost money after costs. Weekly is 5× faster to backtest for a quick look.
+1. Take the candidates (the top `candidates` stocks by blended score) plus what you hold.
+2. Expected returns over the holding period (`rebalance_every` days) from the score and
+   the measured IC decay; risk from PCA factors (deterministic) or from simulated outcomes
+   of the distribution models (probabilistic).
+3. Solve, starting from the current holdings:
 
-**Rebalancing less often** (`rebalance_every`, e.g. 21 ≈ monthly): the weights are then held
-for that many days, but a daily signal fades. The expected returns therefore use the
-*average* IC over the holding period, measured on the validation period (how well today's
-score ranks the returns 1, 2, ... h days later), not the next-day IC.
+   ```
+   deterministic:  maximise  expected gain − proportional costs   subject to  volatility ≤ max_volatility
+   probabilistic:  maximise  expected gain − proportional costs   subject to  CVaR 5% ≤ max_cvar
+   always:         0 ≤ w ≤ max_weight,  Σw ≤ 1 (rest is cash, if allowed)
+   ```
+
+4. **Fixed fees**: trades whose expected gain is smaller than the fee (or than `min_trade`)
+   are dropped and the problem is solved again, so small adjustments are not made.
+5. Round to **whole shares**, pay the fees from cash, hold until the next rebalance day.
+   Prices drift in between.
+
+Long-only, because that is what you can buy with a budget. How well the models *rank*
+stocks (long-short) is on the Results page.
+
+**How often?** `rebalance_every` (default 21 ≈ monthly; 5 weekly, 1 daily). The decision
+is only made on those days. The models predict one day ahead and their skill fades over a
+month, which the expected returns take into account (the IC over the holding period,
+measured on the validation period). On `probabilistic.yaml`, last year, 10,000 budget,
+€1 fee: daily 10,000 → 10,624 (costs 365), monthly 10,000 → 9,374 (costs 178).
+The CVaR limit is for the whole holding period, so raise it for longer periods
+(roughly × √days: 4% weekly ≈ 8% monthly).
 
 ## Backtest (`backtest.py`)
 
-* Between rebalances the weights **drift** with prices; costs are charged on the
-  traded amount, `cost_bps` per trade.
-* Compared with: `equal_weight` and `top` (equal-weighted top 10% of the blend) for
-  long-only; `top_bottom` (long top 10%, short bottom 10%) for long-short.
+* Starts with `budget` in cash; trades at the close of rebalance days.
+* Costs: `cost_bps` of every traded amount **plus** `fee_per_trade` per order.
+* Compared with `top` (equal-weighted top 10% of the blend) and `equal_weight` (all stocks),
+  rebalanced on the same days with the same costs, and with the benchmarks you choose.
 * Reported: annual return before and after costs, volatility, Sharpe, maximum drawdown,
-  turnover, cost per year, average number of positions, and **predicted vs realised
-  volatility** (a check on the risk model).
+  trades and cost per year, positions, cash share, start and end value, and **predicted vs
+  realised volatility** (a check on the risk model).
 
 Outputs: `runs/<experiment>/portfolios/<name>/` with `config.json`, `daily.parquet`,
-`weights.parquet` and `summary.json`.
+`weights.parquet` (shares and weights per rebalance) and `summary.json`.
 
 ## Benchmarks: S&P 500, world ETFs
 
@@ -105,8 +117,7 @@ same timing as the portfolio: the return on day *d* is from the close of *d* to 
 
 Things to keep in mind:
 
-* **Like for like.** The long-only portfolio is the one to compare with an index. A long-short
-  portfolio is market-neutral by design (beta ≈ 0); judge it by Sharpe ratio and alpha.
+* **Like for like.** The portfolio is long-only, like an index fund, so the comparison is fair.
 * **Same universe, same currency, same dividends.** The stocks are the ~1000 most traded US
   stocks in dollars, so SPY (S&P 500) is the closest index; URTH/ACWI add non-US stocks.
   A euro-listed fund (IWDA, VWCE) mixes in the EUR/USD rate. Yahoo prices include dividends;
@@ -126,7 +137,8 @@ budget, costs and current holdings, see the **Optimiser** page ([optimiser.md](o
 
 ```bash
 python -m stockml.portfolio --exp-dir runs/probabilistic_2026... --name blend \
-    --models lightgbm gru cross_attention --style long_short --vol-source garch
+    --models lightgbm gru cross_attention --benchmarks SPY --last-days 252 \
+    --rebalance-every 21 --budget 10000 --fee-per-trade 1 --method probabilistic --vol-model garch
 python -m stockml.portfolio --help        # every setting
 ```
 

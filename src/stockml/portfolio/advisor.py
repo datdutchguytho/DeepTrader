@@ -161,57 +161,111 @@ class Market:
     notes: list[str]
 
 
+def _splits_with_predictions(exp_dir: Path, model: str, wanted: list[str]) -> list[str]:
+    present = set(load_predictions(exp_dir, model)["split"].unique())
+    return [split for split in wanted if split in present]
+
+
+def _distribution_tables(exp_dir: Path, model: str, splits: list[str]) -> dict[str, pd.DataFrame]:
+    """loc, std and df of a distribution model as (date x ticker) tables over the given splits."""
+    frames = [pd.read_parquet(exp_dir / model / f"{split}_distribution.parquet") for split in splits
+              if (exp_dir / model / f"{split}_distribution.parquet").exists()]
+    if not frames:
+        raise FileNotFoundError(f"{model} has no distribution forecasts; train it in this experiment.")
+    frame = pd.concat(frames, ignore_index=True)
+    frame["date"] = pd.to_datetime(frame["date"])
+    df = frame["df"].astype(float).to_numpy()
+    factor = np.sqrt(np.where(np.isfinite(df) & (df > 2), df / np.maximum(df - 2, 1e-6), 1.0))
+    frame["std"] = frame["scale"].to_numpy() * factor
+    return {column: frame.pivot_table(index="date", columns="ticker", values=column, aggfunc="last")
+            for column in ("loc", "std", "df")}
+
+
+class Context:
+    """What the decision needs and that does not change from day to day, loaded once.
+
+    The Optimiser page asks for one day, the backtest for every rebalance day of a period;
+    both get each day's ``Market`` from here, so both make exactly the same decision.
+    """
+
+    def __init__(self, exp_dir: Path, s: AdvisorSettings, splits: tuple[str, ...] = ("test", "live")):
+        self.exp_dir, self.s = Path(exp_dir), s
+        if not s.models:
+            raise ValueError("Choose at least one model.")
+        self.close = prices_wide(self.exp_dir)
+        self.returns = self.close.pct_change(fill_method=None)
+        self.realised = self.returns.rolling(60, min_periods=30).std()
+        splits = _splits_with_predictions(self.exp_dir, s.models[0], list(splits))
+        parts = [blended_signal(self.exp_dir, s.models, split, s.confidence) for split in splits]
+        self.signal = pd.concat(parts).sort_index()
+        self.signal = self.signal[~self.signal.index.duplicated(keep="last")]
+
+        ic = ic_by_horizon(self.exp_dir, s.models, s.horizon_days, self.close)
+        self.ic_next_day, self.cumulative_ic = float(ic[0]), max(float(ic.sum()), 0.0)
+
+        probabilistic = s.method == "probabilistic"
+        self.vol_tables = _distribution_tables(self.exp_dir, s.vol_model, splits) \
+            if probabilistic and s.vol_model else None
+        self.mean_tables, self.persistence = None, 0.0
+        if probabilistic and s.mean_model:
+            self.mean_tables = _distribution_tables(self.exp_dir, s.mean_model, splits)
+            own = ic_by_horizon(self.exp_dir, [s.mean_model], s.horizon_days, self.close)
+            self.persistence = max(float(own.sum()), 0.0) / own[0] if own[0] > 0 else 0.0
+        self.factorvae = {}
+        if s.risk_model == "factorvae":
+            for split in splits:
+                if (self.exp_dir / "factorvae" / f"{split}_risk_extras.npz").exists():
+                    self.factorvae[split] = FactorVAERisk(self.exp_dir, split)
+            if not self.factorvae:
+                raise FileNotFoundError("risk_model 'factorvae' needs the factorvae model in this experiment.")
+
+    def market(self, date, held: list[str] = ()) -> Market:
+        s, date = self.s, pd.Timestamp(date)
+        signal = self.signal.loc[date].dropna()
+        price_today = self.close.loc[date]
+        signal = signal[price_today.reindex(signal.index).notna().to_numpy()]
+        keep = list(signal.sort_values(ascending=False).index[: s.candidates])
+        keep += [t for t in held if t in signal.index and t not in keep]
+        signal = signal.loc[keep]
+        tickers = list(signal.index)
+        notes = []
+
+        realised = self.realised.loc[date].reindex(tickers)
+        vol = realised.fillna(realised.median() if realised.notna().any() else 0.02)
+        df = pd.Series(np.inf, index=tickers)
+        if self.vol_tables is not None:
+            vol = self.vol_tables["std"].reindex(index=[date], columns=tickers).iloc[0].fillna(vol)
+            df = self.vol_tables["df"].reindex(index=[date], columns=tickers).iloc[0].fillna(np.inf).clip(lower=2.5)
+            notes.append(f"volatility and tails from {s.vol_model}")
+
+        if self.mean_tables is not None:
+            loc = self.mean_tables["loc"].reindex(index=[date], columns=tickers).iloc[0].fillna(0.0)
+            mu = loc.to_numpy() * self.persistence
+            notes.append(f"expected returns: {s.mean_model}'s mean x {self.persistence:.2f} (signal persistence)")
+        else:
+            mu = self.cumulative_ic * vol.to_numpy() * signal.to_numpy()
+            notes.append(f"expected returns: cumulative IC over {s.horizon_days} days = {self.cumulative_ic:.4f} "
+                         f"(next day: {self.ic_next_day:+.4f}) x volatility x score")
+            if self.cumulative_ic == 0:
+                notes.append("the blend showed no skill on the validation period: expected returns are zero, "
+                             "so the result is the lowest-risk portfolio")
+
+        if self.factorvae:
+            source = next((r for r in self.factorvae.values() if date in r.day), None)
+            if source is None:
+                raise KeyError(f"FactorVAE has no risk forecast for {date.date()}.")
+            risk = source(date, tickers)
+            notes.append("co-movement from FactorVAE's factors")
+        else:
+            risk = pca_risk(self.returns, date, tickers, vol, n_factors=10, window=250)
+            notes.append("co-movement from 10 PCA factors of the last 250 days")
+
+        return Market(tickers, price_today.reindex(tickers).to_numpy(float), np.asarray(mu, float),
+                      vol.to_numpy(float), df.to_numpy(float), risk, signal, notes)
+
+
 def build_market(exp_dir: Path, s: AdvisorSettings, date, held: list[str]) -> Market:
-    close = prices_wide(exp_dir)
-    date = pd.Timestamp(date)
-    signal = signal_on(exp_dir, s.models, date, s.confidence)
-    notes = []
-
-    # candidates: best signals + everything currently held that the models know
-    tradable = signal.index[close.loc[date, signal.index].notna().to_numpy()]
-    signal = signal.loc[tradable]
-    keep = list(signal.sort_values(ascending=False).index[: s.candidates])
-    keep += [t for t in held if t in signal.index and t not in keep]
-    signal = signal.loc[keep]
-    tickers = list(signal.index)
-
-    returns = close.pct_change(fill_method=None)
-    realised = returns.loc[:date].tail(60).std().reindex(tickers)
-    vol = realised.fillna(realised.median())
-    df = pd.Series(np.inf, index=tickers)
-    if s.method == "probabilistic" and s.vol_model:
-        dist = distribution_on(exp_dir, s.vol_model, date).reindex(tickers)
-        vol = dist["std"].fillna(vol)
-        df = dist["df"].fillna(np.inf).clip(lower=2.5)
-        notes.append(f"volatility and tails from {s.vol_model}")
-
-    ic = ic_by_horizon(exp_dir, s.models, s.horizon_days, close)
-    cumulative_ic = max(float(ic.sum()), 0.0)
-    if s.method == "probabilistic" and s.mean_model:
-        dist = distribution_on(exp_dir, s.mean_model, date).reindex(tickers)
-        own_ic = ic_by_horizon(exp_dir, [s.mean_model], s.horizon_days, close)
-        persistence = max(own_ic.sum(), 0.0) / own_ic[0] if own_ic[0] > 0 else 0.0
-        mu = dist["loc"].fillna(0.0).to_numpy() * persistence
-        notes.append(f"expected returns: {s.mean_model}'s mean x {persistence:.2f} (signal persistence)")
-    else:
-        mu = cumulative_ic * vol.to_numpy() * signal.to_numpy()
-        notes.append(f"expected returns: cumulative IC over {s.horizon_days} days = {cumulative_ic:.4f} "
-                     f"(next day: {ic[0]:+.4f}) x volatility x score")
-    if cumulative_ic == 0 and not s.mean_model:
-        notes.append("the blend showed no skill on the validation period: expected returns are zero, "
-                     "so the result is the lowest-risk portfolio")
-
-    if s.risk_model == "factorvae":
-        split = "live" if (exp_dir / "factorvae" / "live_risk_extras.npz").exists() and \
-            _split_of(exp_dir, "factorvae", date) == "live" else "test"
-        risk = FactorVAERisk(exp_dir, split)(date, tickers)
-        notes.append("co-movement from FactorVAE's factors")
-    else:
-        risk = pca_risk(returns, date, tickers, vol, n_factors=10, window=250)
-        notes.append("co-movement from 10 PCA factors of the last 250 days")
-
-    return Market(tickers, close.loc[date, tickers].to_numpy(float), np.asarray(mu, float),
-                  vol.to_numpy(float), df.to_numpy(float), risk, signal, notes)
+    return Context(exp_dir, s).market(date, held)
 
 
 # --------------------------------------------------------------------- simulation --
@@ -259,26 +313,24 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
     constraints.append(cp.sum(w) <= invested if s.allow_cash else cp.sum(w) == invested)
     if frozen.any():
         constraints.append(w[frozen] == current[frozen])
-    h = s.horizon_days
-
+    # Everything in percent: returns of ~0.01% and variances of ~0.0001 are badly scaled for the solver.
+    gain = 100 * market.mu @ w - 100 * trading_cost
     if s.method == "probabilistic":
-        losses = -(scenarios @ w)
+        losses = -(100 * scenarios) @ w
         zeta = cp.Variable()
-        cvar = zeta + cp.sum(cp.pos(losses - zeta)) / (0.05 * len(scenarios))
-        constraints.append(cvar <= s.max_cvar)
-        objective = market.mu @ w - trading_cost - 1e-3 * cvar   # tiny tie-break towards less risk
+        risk = zeta + cp.sum(cp.pos(losses - zeta)) / (0.05 * len(scenarios))   # CVaR 5%, in percent
+        cap = 100 * s.max_cvar
     else:
-        factor = market.risk.exposures.T @ w
-        variance = cp.sum_squares(factor) + cp.sum(cp.multiply(market.risk.idio, cp.square(w)))
-        daily_cap = (s.max_volatility / np.sqrt(TRADING_DAYS)) ** 2
-        constraints.append(variance <= daily_cap)
-        objective = market.mu @ w - trading_cost - 1e-3 * h * variance
-    problem = cp.Problem(cp.Maximize(objective), constraints)
+        exposures = 100 * market.risk.exposures
+        idio_sd = 100 * np.sqrt(np.maximum(market.risk.idio, 0))
+        risk = cp.norm(cp.hstack([exposures.T @ w, cp.multiply(idio_sd, w)]), 2)  # daily volatility, percent
+        cap = 100 * s.max_volatility / np.sqrt(TRADING_DAYS)
+    tie_break = 1e-3 * risk                                     # among equal returns, prefer less risk
+    problem = cp.Problem(cp.Maximize(gain - tie_break), constraints + [risk <= cap])
     _solve(problem)
     if w.value is None and frozen.any():
         # The positions that must stay already break the risk limit: drop the limit, penalise risk instead.
-        risk_term = cvar if s.method == "probabilistic" else variance * TRADING_DAYS
-        problem = cp.Problem(cp.Maximize(market.mu @ w - trading_cost - risk_term), constraints[:-1])  # last = cap
+        problem = cp.Problem(cp.Maximize(gain - risk), constraints)
         _solve(problem)
     if w.value is None:
         raise RuntimeError(f"No portfolio meets the limits ({problem.status}). Raise the risk limit, the "
@@ -289,10 +341,19 @@ def optimise(market: Market, s: AdvisorSettings, current: np.ndarray, scenarios:
 
 
 def _solve(problem: cp.Problem) -> None:
-    try:
-        problem.solve(solver=cp.CLARABEL)
-    except cp.SolverError:
-        problem.solve()
+    """Try the solvers that come with cvxpy, best first; leave the variables empty if all fail."""
+    import warnings
+    for solver in (cp.CLARABEL, cp.ECOS, cp.SCS):
+        if solver not in cp.installed_solvers():
+            continue
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)   # "solution may be inaccurate": checked below
+                problem.solve(solver=solver)
+            if problem.status in ("optimal", "optimal_inaccurate"):
+                return
+        except cp.SolverError:
+            continue
 
 
 # ------------------------------------------------------------------------- advice --
@@ -304,6 +365,76 @@ class Choice:
     cash: float
     cost: float               # money paid to trade into it
     trades: int
+
+
+class Trader:
+    """Turns weights into whole shares, fees and cash, starting from the current holdings.
+
+    Shared by the Optimiser page and the backtest, so both trade the same way.
+    """
+
+    def __init__(self, market: Market, s: AdvisorSettings, current_shares: np.ndarray, cash: float,
+                 scenarios: np.ndarray | None = None):
+        self.market, self.s = market, s
+        self.current_shares = np.asarray(current_shares, dtype=float)
+        self.price = market.price
+        self.capital = float(self.current_shares @ self.price) + cash
+        if self.capital <= 0:
+            raise ValueError("Nothing to invest: add a budget or current holdings.")
+        self.current = self.current_shares * self.price / self.capital
+        self.cost = s.cost_bps / 1e4
+        self.scenarios = scenarios
+        # Room for fees so the trades stay affordable: invest at most (capital - expected fees).
+        self.invested = max(1.0 - 2 * self.cost - s.fee_per_trade * min(len(self.price), 50) / self.capital, 0.5)
+
+    def ideal(self) -> np.ndarray:
+        return optimise(self.market, self.s, self.current, self.scenarios, cost=0.0, invested=self.invested,
+                        keep_bigger=False)
+
+    def cost_aware(self, frozen: np.ndarray | None = None) -> np.ndarray:
+        """Optimise with proportional costs; then drop trades that are too small for the fixed fee.
+
+        A fixed fee per trade cannot be put into the convex problem directly. Instead, each
+        trade's expected gain (expected return x amount - proportional cost) is compared with
+        the fee; trades that don't cover it, or are below ``min_trade``, are cancelled and the
+        rest is optimised again (a few rounds).
+        """
+        s, market, current, capital, cost = self.s, self.market, self.current, self.capital, self.cost
+        frozen = np.zeros(len(current), dtype=bool) if frozen is None else frozen.copy()
+        weights = optimise(market, s, current, self.scenarios, cost=cost, frozen=frozen, invested=self.invested)
+        for _ in range(5):
+            delta = weights - current
+            amount = np.abs(delta) * capital
+            gain = (market.mu * delta - cost * np.abs(delta)) * capital
+            drop = (amount > 1e-6) & ~frozen & ((amount < s.min_trade) | (gain < s.fee_per_trade))
+            if not drop.any():
+                break
+            frozen |= drop
+            weights = optimise(market, s, current, self.scenarios, cost=cost, frozen=frozen, invested=self.invested)
+        return weights
+
+    def choice(self, name: str, weights: np.ndarray) -> Choice:
+        target = weights * self.capital / self.price
+        if self.s.whole_shares:
+            target = np.floor(target + 1e-9)
+        # positions the optimiser left unchanged keep their exact number of shares
+        unchanged = np.abs(weights - self.current) < 1e-7
+        target[unchanged] = self.current_shares[unchanged]
+        choice = self.from_shares(name, target)
+        if choice.cash < 0:  # rounding + fees overshot: one share less of the biggest buys until it fits
+            for i in np.argsort(-(target - self.current_shares) * self.price):
+                if choice.cash >= 0 or target[i] <= self.current_shares[i]:
+                    break
+                target[i] -= min(np.ceil(-choice.cash / self.price[i]), target[i] - self.current_shares[i])
+                choice = self.from_shares(name, target)
+        return choice
+
+    def from_shares(self, name: str, target: np.ndarray) -> Choice:
+        changed = np.abs(target - self.current_shares) > 1e-9
+        fees = float((np.abs(target - self.current_shares) * self.price).sum() * self.cost
+                     + self.s.fee_per_trade * changed.sum())
+        return Choice(name, target * self.price / self.capital, target,
+                      self.capital - float(target @ self.price) - fees, fees, int(changed.sum()))
 
 
 def evaluate_choice(choice: Choice, capital: float, scenarios: np.ndarray, hold_value: np.ndarray | None) -> dict:
@@ -341,10 +472,11 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
         raise ValueError("The chosen models have no forecasts in common.")
     date = pd.Timestamp(date) if date is not None else dates[-1]
 
-    close = prices_wide(exp_dir)
+    context = Context(exp_dir, s)
+    close = context.close
     known = {t: q for t, q in holdings.items() if t in close.columns and q > 0}
     unknown = sorted(t for t, q in holdings.items() if t not in close.columns and q > 0)
-    market = build_market(exp_dir, s, date, list(known))
+    market = context.market(date, list(known))
     outside = {t: q for t, q in known.items() if t not in market.tickers}  # e.g. no forecast that day
     if unknown:
         market.notes.append(f"not in the data, left unchanged: {', '.join(unknown)}")
@@ -354,64 +486,16 @@ def advise(exp_dir: Path, s: AdvisorSettings, holdings: dict[str, float], date=N
     price = market.price
     current_shares = np.array([known.get(t, 0.0) for t in market.tickers])
     held_value = float(current_shares @ price)
-    capital = held_value + s.budget
-    if capital <= 0:
-        raise ValueError("Nothing to invest: add a budget or current holdings.")
-    current = current_shares * price / capital
-    cost = s.cost_bps / 1e4
     scenarios = simulate(market, s.horizon_days, s.scenarios, s.seed)
-
-    def to_choice(name: str, weights: np.ndarray) -> Choice:
-        target = weights * capital / price
-        if s.whole_shares:
-            target = np.floor(target + 1e-9)
-        changed = np.abs(target - current_shares) > 1e-9
-        traded = np.abs(target - current_shares) * price
-        fees = float(traded.sum() * cost + s.fee_per_trade * changed.sum())
-        cash = capital - float(target @ price) - fees
-        if cash < 0 and s.whole_shares:  # rounding + fees overshot: sell/buy one share less of the biggest
-            biggest = np.argmax(target * price)
-            target[biggest] -= np.ceil(-cash / price[biggest])
-            return to_choice_from_shares(name, target)
-        return Choice(name, target * price / capital, target, cash, fees, int(changed.sum()))
-
-    def to_choice_from_shares(name: str, target: np.ndarray) -> Choice:
-        changed = np.abs(target - current_shares) > 1e-9
-        fees = float((np.abs(target - current_shares) * price).sum() * cost + s.fee_per_trade * changed.sum())
-        return Choice(name, target * price / capital, target, capital - float(target @ price) - fees, fees,
-                      int(changed.sum()))
-
-    # Room for fees so the trades stay affordable: invest at most (capital - expected fees).
-    invested = max(1.0 - 2 * cost - s.fee_per_trade * min(len(price), 50) / capital, 0.5)
-    ideal = optimise(market, s, current, scenarios, cost=0.0, invested=invested, keep_bigger=False)
-
-    def cost_aware(frozen: np.ndarray) -> np.ndarray:
-        """Optimise with proportional costs; then drop trades that are too small for the fixed fee.
-
-        A fixed fee per trade cannot be put into the convex problem directly. Instead, each
-        trade's expected gain (expected return x amount - proportional cost) is compared with
-        the fee; trades that don't cover it, or are below ``min_trade``, are cancelled and the
-        rest is optimised again (a few rounds).
-        """
-        frozen = frozen.copy()
-        weights = optimise(market, s, current, scenarios, cost=cost, frozen=frozen, invested=invested)
-        for _ in range(5):
-            delta = weights - current
-            amount = np.abs(delta) * capital
-            gain = (market.mu * delta - cost * np.abs(delta)) * capital
-            drop = (amount > 1e-6) & ~frozen & ((amount < s.min_trade) | (gain < s.fee_per_trade))
-            if not drop.any():
-                break
-            frozen |= drop
-            weights = optimise(market, s, current, scenarios, cost=cost, frozen=frozen, invested=invested)
-        return weights
-
-    nothing_frozen = np.zeros(len(price), dtype=bool)
-    best = cost_aware(nothing_frozen)
+    trader = Trader(market, s, current_shares, s.budget, scenarios)
+    capital, current = trader.capital, trader.current
+    to_choice, to_choice_from_shares = trader.choice, trader.from_shares
+    ideal = trader.ideal()
+    best = trader.cost_aware()
     if held_value > 0:
         # "Don't switch": keep every current position, put only the new cash to work.
         holding = current_shares > 0
-        keep = cost_aware(holding) if s.budget > 0 else current
+        keep = trader.cost_aware(holding) if s.budget > 0 else current
         choices = [to_choice_from_shares("do nothing", current_shares.astype(float)),
                    to_choice("keep holdings, invest new cash", keep) if s.budget > 0 else None,
                    to_choice("rebalance (cost-aware)", best),

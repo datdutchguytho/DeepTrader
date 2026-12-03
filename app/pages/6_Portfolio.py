@@ -35,10 +35,11 @@ tab_new, tab_results = st.tabs(["⚙️ New portfolio", "📈 Results"])
 # --------------------------------------------------------------------------- form --
 with tab_new:
     st.markdown(
-        "**How it works.** The scores of the chosen models are ranked and averaged each day. Each stock's "
-        "expected return is then `IC × volatility × score` (Grinold's rule; IC is measured on the validation "
-        "period). An optimiser picks the weights that maximise *expected return − risk aversion × risk − trading "
-        "costs*. Risk comes from a factor model of how stocks move together. Details: Docs → Portfolio."
+        "**How it works.** The backtest replays the **Optimiser** (page 7) on every rebalance day: it starts with "
+        "your budget in cash, asks the Optimiser what to hold given the holdings and cash of that day, trades "
+        "whole shares at the close and pays the percentage costs and the fixed fee per trade. In between, the "
+        "holdings just move with the prices. So what you test here is exactly what the Optimiser would advise. "
+        "Details: Docs → Portfolio."
     )
     spec = {f.name: f for f in fields(PortfolioConfig)}
     defaults = PortfolioConfig()
@@ -46,69 +47,97 @@ with tab_new:
     def help_of(name: str) -> str:
         return spec[name].metadata.get("help", "")
 
-    with st.form("portfolio"):
+    saved = bench.list_benchmarks()
+    available = saved["ticker"].tolist() if not saved.empty else []
+    if not available:
+        st.info("To compare with the S&P 500 or a world ETF, first save SPY / URTH / ACWI on the **Data** page "
+                "→ **📏 Benchmarks** tab; they then appear under *Compare with* below.")
+
+    with st.form("portfolio_form"):
         models = st.multiselect("Models to blend", rankers, default=[m for m in ("lightgbm", "gru", "cross_attention")
                                                                      if m in rankers] or rankers[:1],
                                 help=help_of("models"))
         c = st.columns(4)
-        style = c[0].selectbox("Style", ["long_only", "long_short"], help=help_of("style"))
-        split = c[1].selectbox("Period", ["test", "valid"], help=help_of("split"))
-        rebalance_every = c[2].number_input("Rebalance every (days)", 1, 60, defaults.rebalance_every, help=help_of("rebalance_every"))
-        cost_bps = c[3].number_input("Cost (bps per trade)", 0.0, 100.0, defaults.cost_bps, help=help_of("cost_bps"))
-        c = st.columns(4)
-        max_weight = c[0].number_input("Max weight per stock", 0.001, 1.0, 0.10, format="%.3f",
-                                       help=help_of("max_weight"))
-        risk_aversion = c[1].number_input("Risk aversion", 0.0, 1000.0, defaults.risk_aversion,
-                                          help=help_of("risk_aversion"))
-        smoothing = c[2].number_input("Signal smoothing (half-life, days)", 0.0, 60.0, 0.0,
-                                      help=help_of("smoothing_halflife"))
-        gross = c[3].number_input("Gross exposure (long_short)", 0.5, 4.0, defaults.gross_exposure,
-                                  help=help_of("gross_exposure"))
-        c = st.columns(4)
-        vol_source = c[0].selectbox("Volatility from", ["realized", *with_distribution], help=help_of("vol_source"))
-        risk_model = c[1].selectbox("Risk model", ["pca", *(["factorvae"] if has_factorvae else [])],
-                                    help=help_of("risk_model"))
-        ic_text = c[2].text_input("IC (empty = measured)", "", help=help_of("ic"))
-        confidence = c[3].checkbox("Use MC-dropout confidence", False, help=help_of("confidence"))
-        saved = bench.list_benchmarks()
-        available = saved["ticker"].tolist() if not saved.empty else []
-        c = st.columns(2)
         benchmark_choice = c[0].multiselect("Compare with (benchmarks)", available,
                                             default=[t for t in ("SPY", "URTH") if t in available],
-                                            help=help_of("benchmarks") + (" — none saved yet: Data page → "
-                                                                          "Benchmarks" if not available else ""))
-        periods = {"whole period": 0, "last year (252 days)": 252, "last 6 months (126 days)": 126,
+                                            help=help_of("benchmarks"))
+        periods = {"last year (252 days)": 252, "whole period": 0, "last 6 months (126 days)": 126,
                    "last 3 months (63 days)": 63}
         last_days = periods[c[1].selectbox("Backtest", list(periods), help=help_of("last_days"))]
-        name = st.text_input("Name", f"{'_'.join(models[:3]) or 'portfolio'}_{style}")
+        split = c[2].selectbox("Period", ["test", "valid"], help=help_of("split"))
+        frequencies = {"monthly (21 days)": 21, "weekly (5 days)": 5, "daily": 1, "quarterly (63 days)": 63}
+        rebalance_every = frequencies[c[3].selectbox("Rebalance", list(frequencies), help=help_of("rebalance_every"))]
+
+        c = st.columns(4)
+        budget = c[0].number_input("Start with (money)", 100.0, 1e9, defaults.budget, step=1000.0,
+                                   help=help_of("budget"))
+        cost_bps = c[1].number_input("Cost (bps of trade value)", 0.0, 200.0, defaults.cost_bps,
+                                     help=help_of("cost_bps"))
+        fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, defaults.fee_per_trade, help=help_of("fee_per_trade"))
+        min_trade = c[3].number_input("Skip trades below", 0.0, 1e6, defaults.min_trade, step=50.0,
+                                      help=help_of("min_trade"))
+
+        method = st.radio("Method", ["deterministic", "probabilistic"], horizontal=True, help=help_of("method"),
+                          index=0)
+        c = st.columns(4)
+        max_vol = c[0].number_input("Max volatility (annual, deterministic)", 0.01, 1.0, defaults.max_volatility,
+                                    format="%.2f", help=help_of("max_volatility"))
+        max_cvar = c[1].number_input("Max loss in worst 5% per holding period (probabilistic)", 0.002, 0.5,
+                                     defaults.max_cvar, format="%.3f",
+                                     help=help_of("max_cvar") + ". Scale it with the rebalancing: ~3% for weekly, "
+                                          "~6-8% for monthly is comparable to 20% annual volatility.")
+        vol_model = c[2].selectbox("Volatility and tails from (probabilistic)", with_distribution or ["(none)"],
+                                   help=help_of("vol_model"),
+                                   index=with_distribution.index("garch") if "garch" in with_distribution else 0)
+        mean_options = ["blended scores"] + [m for m in with_distribution if m in ("gru_t", "factorvae", "chronos")]
+        mean_model = c[3].selectbox("Expected returns from (probabilistic)", mean_options, help=help_of("mean_model"))
+        c = st.columns(4)
+        max_weight = c[0].number_input("Max weight per stock", 0.01, 1.0, defaults.max_weight, format="%.2f",
+                                       help=help_of("max_weight"))
+        candidates = c[1].number_input("Stocks considered", 10, 2000, defaults.candidates, step=50,
+                                       help=help_of("candidates"))
+        risk_model = c[2].selectbox("Co-movement from", ["pca", *(["factorvae"] if has_factorvae else [])],
+                                    help=help_of("risk_model"))
+        with c[3]:
+            allow_cash = st.checkbox("Allow cash", defaults.allow_cash, help=help_of("allow_cash"))
+            whole_shares = st.checkbox("Whole shares", defaults.whole_shares, help=help_of("whole_shares"))
+            confidence = st.checkbox("MC-dropout confidence", False, help=help_of("confidence"))
+        name = st.text_input("Name", "", placeholder="empty = models, method and rebalancing")
         submitted = st.form_submit_button("▶ Run backtest", type="primary")
 
     if submitted:
+        name = name.strip() or f"{'_'.join(models[:3]) or 'portfolio'}_{method[:5]}_{rebalance_every}d"
         if not models:
             st.error("Choose at least one model.")
+        elif method == "probabilistic" and not with_distribution:
+            st.error("The probabilistic method needs a distribution model (e.g. garch) in this experiment.")
         else:
             out = exp_dir / "portfolios" / name
             out.mkdir(parents=True, exist_ok=True)
+            for old in ("summary.json", "error.txt"):
+                (out / old).unlink(missing_ok=True)
             (out / "progress.json").write_text(json.dumps({"state": "starting", "done": 0, "total": 1}))
             args = ["-m", "stockml.portfolio", "--exp-dir", str(exp_dir), "--name", name, "--models", *models,
-                    "--style", style, "--split", split, "--rebalance-every", str(rebalance_every),
-                    "--cost-bps", str(cost_bps), "--max-weight", str(max_weight),
-                    "--risk-aversion", str(risk_aversion), "--smoothing-halflife", str(smoothing),
-                    "--gross-exposure", str(gross), "--vol-source", vol_source, "--risk-model", risk_model]
-            if ic_text.strip():
-                args += ["--ic", ic_text.strip()]
-            if confidence:
-                args.append("--confidence")
+                    "--split", split, "--last-days", str(last_days), "--rebalance-every", str(rebalance_every),
+                    "--method", method, "--budget", str(budget), "--cost-bps", str(cost_bps),
+                    "--fee-per-trade", str(fee), "--min-trade", str(min_trade), "--max-volatility", str(max_vol),
+                    "--max-cvar", str(max_cvar), "--max-weight", str(max_weight), "--candidates", str(candidates),
+                    "--risk-model", risk_model,
+                    "--allow-cash" if allow_cash else "--no-allow-cash",
+                    "--whole-shares" if whole_shares else "--no-whole-shares",
+                    "--confidence" if confidence else "--no-confidence"]
+            if method == "probabilistic":
+                args += ["--vol-model", vol_model]
+                if mean_model != "blended scores":
+                    args += ["--mean-model", mean_model]
             if benchmark_choice:
                 args += ["--benchmarks", *benchmark_choice]
-            if last_days:
-                args += ["--last-days", str(last_days)]
             jobs.launch(args, out / "run.log")
             st.session_state["selected_portfolio"] = name
             st.success(f"Backtest **{name}** started. Progress and results are on the **Results** tab.")
             time.sleep(1)
-    st.caption("Daily rebalancing with 1000 stocks takes a few minutes (one optimisation per day); weekly "
-               "rebalancing is 5x faster but wastes most of a 1-day signal. From a terminal: `python -m stockml.portfolio --help`.")
+    st.caption("Monthly rebalancing over a year = 12 decisions (seconds). Daily = 252 decisions: a few minutes, "
+               "longer with the probabilistic method. From a terminal: `python -m stockml.portfolio --help`.")
 
 
 # ------------------------------------------------------------------------ results --
@@ -143,9 +172,13 @@ with tab_results:
     daily = frame(out / "daily.parquet")
     strategies = list(summary["strategies"])
 
-    st.caption(f"Models: {', '.join(config['models'])} · {config['style']} · period {config['split']} · "
-               f"rebalance every {config['rebalance_every']} day(s) · costs {config['cost_bps']} bps · "
-               f"IC used {summary['ic_used']:.4f} (validation: {summary['ic_validation']:+.4f})")
+    if "method" not in config:
+        st.warning("This portfolio was made with an older version (percentages, no fixed fees, not the "
+                   "Optimiser's decision). Run it again to compare it with the current method.")
+    st.caption(f"Models: {', '.join(config['models'])} · {config.get('method', config.get('style', ''))} · "
+               f"period {config['split']} · rebalance every {config['rebalance_every']} day(s) · costs "
+               f"{config['cost_bps']} bps + {config.get('fee_per_trade', 0):g} per trade · IC summed over the "
+               f"holding period {summary['ic_used']:.4f} (next day: {summary['ic_validation']:+.4f})")
     if summary["ic_used"] == 0:
         st.warning("The blend showed no skill on the validation period, so expected returns are zero and the "
                    "optimiser only minimises risk.")
@@ -161,8 +194,14 @@ with tab_results:
         "turnover_per_year": st.column_config.NumberColumn("Turnover / year", format="%.1fx",
                                                            help="Traded value per year as a multiple of the "
                                                                 "portfolio (buying and selling count separately)."),
-        "cost_per_year": st.column_config.NumberColumn("Costs / year", format="percent"),
+        "cost_per_year": st.column_config.NumberColumn("Costs / year", format="percent",
+                                                       help="percentage costs + fixed fees, as a share of the value"),
+        "trades_per_year": st.column_config.NumberColumn("Trades / year", format="%.0f"),
     })
+    if not summary.get("relative"):
+        st.info("No benchmark in this backtest. To compare with the S&P 500 or a world ETF: save SPY / URTH on the "
+                "Data page → 📏 Benchmarks, then choose them under *Compare with* on the New portfolio tab and "
+                "run it again.")
     if summary.get("relative"):
         st.markdown(f"**Against the benchmarks** ({summary['period']['start']} → {summary['period']['end']}, "
                     f"{summary['period']['days']} trading days, after costs)")
@@ -181,12 +220,19 @@ with tab_results:
             "down_capture": st.column_config.NumberColumn("Down capture", format="percent"),
             "days_beating": st.column_config.NumberColumn("Days ahead", format="percent"),
         })
-        if config["style"] == "long_short":
+        if config.get("style") == "long_short":
             st.caption("A long-short portfolio is market-neutral by design (beta ≈ 0), so it is not meant to "
                        "track an index; compare its Sharpe ratio and alpha rather than its return.")
         st.caption("One year is a short test: a difference of a few percent a year between two portfolios with "
                    "~15% volatility is well within luck.")
     extra = summary["optimised"]
+    if "end_value" in extra:
+        c = st.columns(4)
+        c[0].metric("Optimised: start → end", f"{extra['end_value']:,.0f}",
+                    f"{extra['end_value'] / extra['start_value'] - 1:+.1%} from {extra['start_value']:,.0f}")
+        c[1].metric("Costs paid (percentage + fees)", f"{extra['fees_paid']:,.0f}")
+        c[2].metric("Average cash", f"{extra['average_cash']:.0%}")
+        c[3].metric("Trades / year", f"{summary['strategies']['optimised'].get('trades_per_year', 0):.0f}")
     c = st.columns(3)
     c[0].metric("Average positions", f"{extra['average_positions']:.0f}")
     c[1].metric("Predicted volatility", f"{extra['predicted_volatility']:.1%}")

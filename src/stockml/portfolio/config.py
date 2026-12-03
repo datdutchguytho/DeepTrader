@@ -1,10 +1,15 @@
-"""Settings of one portfolio backtest (every setting is explained on the Portfolio page)."""
+"""Settings of one portfolio backtest (every setting is explained on the Portfolio page).
+
+The backtest replays the Optimiser's decision on every rebalance day, so most settings
+are the Optimiser's (``AdvisorSettings``); the holding period is the rebalancing interval.
+"""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
 from stockml.config import opt
+from stockml.portfolio.advisor import AdvisorSettings
 
 
 @dataclass
@@ -13,32 +18,39 @@ class PortfolioConfig:
     models: list[str] = opt([], "models whose scores are blended (standardised and averaged)")
     split: str = opt("test", "period to backtest; 'valid' to tune settings, then 'test' once",
                      choices=["test", "valid"])
-    style: str = opt("long_only", "long_only: invest 100% in stocks, no shorting; long_short: as much short "
-                                  "as long (market-neutral)", choices=["long_only", "long_short"])
-    max_weight: float = opt(0.05, "maximum weight per stock (0.05 = 5% of the portfolio)")
-    gross_exposure: float = opt(2.0, "long_short only: total of long + short positions (2 = 100% long, 100% short)")
-    risk_aversion: float = opt(10.0, "how strongly risk is avoided; higher = more diversified, closer to "
-                                     "the minimum-risk portfolio")
-    cost_bps: float = opt(10.0, "trading cost per trade in basis points (0.01%); ~5 for mega-caps, 10-30 "
-                                "for mid/small caps")
-    rebalance_every: int = opt(1, "trading days between rebalances (1 = daily, 5 = weekly). The models predict one "
-                                   "day ahead, so slower rebalancing wastes most of the signal")
-    smoothing_halflife: float = opt(0.0, "average the signal over past days (half-life in days); 0 = off. "
-                                         "Smoother signals trade less")
-    ic: float | None = opt(None, "how predictive the signal is (rank IC); empty = measured on the "
-                                 "validation period")
-    vol_source: str = opt("realized", "per-stock volatility used for alpha and risk: 'realized' (60-day) "
-                                      "or the name of a distribution model (garch, gru_t, ...)")
-    risk_model: str = opt("pca", "'pca': statistical factors from past returns; 'factorvae': FactorVAE's "
-                                 "learned factors (needs that model)")
-    n_factors: int = opt(10, "pca: number of factors")
-    risk_window: int = opt(250, "pca: trading days of history used to estimate co-movement")
-    confidence: bool = opt(False, "shrink scores the model is unsure about (needs mc_dropout_samples > 0)")
     last_days: int = opt(0, "backtest only the last N trading days of the period (252 = the last year); 0 = all")
     benchmarks: list[str] = opt([], "index funds to compare with, e.g. SPY (S&P 500) or URTH (MSCI World); add "
                                     "them on the Data page, Benchmarks tab")
-    top_frac: float = opt(0.1, "comparison portfolios: buy the top (and short the bottom) fraction")
+    rebalance_every: int = opt(21, "trading days between decisions (1 = daily, 5 = weekly, 21 = monthly); also "
+                                   "the holding period the optimiser plans for")
+    # --- the Optimiser's settings -------------------------------------------------------
+    method: str = opt("deterministic", "deterministic: scores + historical risk, volatility limit; "
+                                       "probabilistic: distribution models + simulated outcomes, CVaR limit",
+                      choices=["deterministic", "probabilistic"])
+    budget: float = opt(10_000.0, "money at the start")
+    cost_bps: float = opt(10.0, "trading cost in basis points of each trade's value (spread + commission)")
+    fee_per_trade: float = opt(1.0, "fixed fee per trade (buying or selling one stock = one trade)")
+    max_volatility: float = opt(0.20, "deterministic: maximum annualised volatility of the portfolio")
+    max_cvar: float = opt(0.05, "probabilistic: maximum average loss in the worst 5% of outcomes over the "
+                                "holding period")
+    max_weight: float = opt(0.10, "maximum share of the money in one stock when buying")
+    allow_cash: bool = opt(True, "allow keeping part of the money in cash (0% return)")
+    whole_shares: bool = opt(True, "trade whole shares only")
+    candidates: int = opt(200, "consider only this many stocks with the best signal (plus the holdings)")
+    vol_model: str = opt("", "probabilistic: distribution model for volatility and tails (e.g. garch)")
+    mean_model: str = opt("", "probabilistic: expected returns from this distribution model's mean "
+                              "(empty = blended scores)")
+    risk_model: str = opt("pca", "co-movement between stocks: 'pca' or 'factorvae'", choices=["pca", "factorvae"])
+    confidence: bool = opt(False, "shrink scores the models are unsure about (MC dropout)")
+    min_trade: float = opt(0.0, "skip trades smaller than this amount of money")
+    scenarios: int = opt(1000, "probabilistic: simulated outcomes per decision")
+    top_frac: float = opt(0.1, "comparison portfolio 'top': equal weights in this top fraction of the signal")
     extra: dict = field(default_factory=dict, metadata={"help": "free-form notes"})
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def advisor_settings(self) -> AdvisorSettings:
+        """The Optimiser settings this backtest replays."""
+        shared = {k: v for k, v in self.to_dict().items() if k in AdvisorSettings.__dataclass_fields__}
+        return AdvisorSettings(**{**shared, "horizon_days": self.rebalance_every})

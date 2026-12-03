@@ -2,6 +2,13 @@
 
 ## 0.3.0 (2026-12-03)
 
+* **Portfolio backtest = Optimiser decision.** The Portfolio page replays the Optimiser on
+  every rebalance day (default monthly), in money: budget, proportional costs **and fixed
+  fees per trade**, whole shares, cash, volatility or CVaR limit, deterministic or
+  probabilistic. Start and end value and fees paid are reported. Long-short and the old
+  risk-aversion optimiser (`optimizer.py`) are removed; ranking skill is on the Results page.
+* More robust solving (rescaled problem, fallback solvers).
+
 * **Benchmarks**: compare portfolios with the S&P 500 (SPY), MSCI World (URTH), ACWI, ...
   added from the Stooq zip, Yahoo or a CSV (Data page → Benchmarks; `python -m
   stockml.data.benchmarks`). Excess return, beta, alpha, tracking error, information

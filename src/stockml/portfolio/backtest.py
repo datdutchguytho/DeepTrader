@@ -1,16 +1,19 @@
-"""Replay a period day by day with the optimised portfolio and simple comparisons.
+"""Replay a period: the Optimiser's decision on every rebalance day, in money.
 
-Each day:
-  * on a rebalance day, every portfolio moves to its new target weights and pays
-    ``cost_bps`` on everything it trades (selling 2% of A and buying 2% of B = 4% traded);
-  * the portfolio earns ``sum(weight x next-day return)``;
-  * weights drift with prices until the next rebalance (a stock that rose now weighs more).
+Start with ``budget`` in cash. On every rebalance day (every ``rebalance_every`` trading
+days) the backtest asks the Optimiser exactly what it would advise on that day, given the
+current holdings and cash: the same expected returns, risk model, risk limit (volatility or
+CVaR), proportional costs, fixed fee per trade, whole shares and cash. It then trades at
+that day's close and pays the costs. Between rebalance days nothing is traded: the holdings
+simply move with the prices.
 
-Comparisons built from the same signal, with the same rebalancing and costs, show what
-the optimiser adds:
-  * long_only : ``top`` (equal weights in the top ``top_frac`` of stocks) and
-                ``equal_weight`` (all stocks equally: the "market");
-  * long_short: ``top_bottom`` (long the top, short the bottom ``top_frac``).
+The value of the account each day gives the daily returns, before and after costs.
+
+Comparisons, built from the same signal and charged the same proportional costs and fixed
+fees (a fee for each stock bought or sold, not for small top-ups back to equal weights):
+  * ``top``         : equal weights in the top ``top_frac`` of the signal;
+  * ``equal_weight``: all stocks with a forecast, equally weighted (the "market");
+  * benchmarks      : index funds such as SPY, bought and held (no costs).
 """
 
 from __future__ import annotations
@@ -22,10 +25,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from stockml.portfolio import signals
+from stockml.portfolio.advisor import Context, Trader, simulate
 from stockml.portfolio.config import PortfolioConfig
-from stockml.portfolio.optimizer import optimise
-from stockml.portfolio.risk import FactorVAERisk, RiskModel, pca_risk
 
 TRADING_DAYS = 252
 
@@ -36,12 +37,14 @@ class Book:
     def __init__(self):
         self.weights = pd.Series(dtype=float)
 
-    def rebalance(self, target: pd.Series) -> float:
-        """Move to ``target``; return the turnover (sum of absolute weight changes)."""
+    def rebalance(self, target: pd.Series) -> tuple[float, int]:
+        """Move to ``target``; return the turnover (sum of absolute weight changes) and the
+        number of stocks bought or sold completely (each pays the fixed fee)."""
         tickers = self.weights.index.union(target.index)
         change = target.reindex(tickers, fill_value=0.0) - self.weights.reindex(tickers, fill_value=0.0)
+        before, after = set(self.weights.index[self.weights != 0]), set(target.index[target != 0])
         self.weights = target[target != 0]
-        return float(change.abs().sum())
+        return float(change.abs().sum()), len(before ^ after)
 
     def earn(self, next_returns: pd.Series) -> float:
         """Return of the day; then let the weights drift with the prices."""
@@ -113,17 +116,13 @@ def add_benchmarks(daily: pd.DataFrame, tickers: list[str]) -> list[str]:
     return added
 
 
-def simple_target(signal: pd.Series, style: str, top_frac: float, which: str) -> pd.Series:
+def simple_target(signal: pd.Series, top_frac: float, which: str) -> pd.Series:
     """Weights of the comparison portfolios."""
     signal = signal.dropna()
-    n = max(1, int(round(len(signal) * top_frac)))
-    ranked = signal.sort_values(ascending=False)
     if which == "equal_weight":
         return pd.Series(1.0 / len(signal), index=signal.index)
-    top = pd.Series(1.0 / n, index=ranked.index[:n])
-    if style == "long_only":
-        return top
-    return pd.concat([top, pd.Series(-1.0 / n, index=ranked.index[-n:])])
+    n = max(1, int(round(len(signal) * top_frac)))
+    return pd.Series(1.0 / n, index=signal.sort_values(ascending=False).index[:n])
 
 
 def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
@@ -135,113 +134,105 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     if not cfg.models:
         raise ValueError("Choose at least one model.")
 
-    # --- expected returns ----------------------------------------------------------
-    print(f"Blending {', '.join(cfg.models)} ...", flush=True)
-    signal = signals.blended_signal(exp_dir, cfg.models, cfg.split, cfg.confidence, cfg.smoothing_halflife)
+    s = cfg.advisor_settings()
+    print(f"Preparing {', '.join(cfg.models)} ({s.method}) ...", flush=True)
+    context = Context(exp_dir, s, splits=(cfg.split,))
+    print(f"IC of the blend on the validation period: next day {context.ic_next_day:+.4f}, summed over a "
+          f"{cfg.rebalance_every}-day holding period {context.cumulative_ic:.4f}", flush=True)
+    dates = context.signal.index
     if cfg.last_days > 0:
-        signal = signal.iloc[-cfg.last_days:]   # smoothing above still used the days before
-        print(f"Backtesting the last {len(signal)} trading days: {signal.index[0].date()} -> "
-              f"{signal.index[-1].date()}", flush=True)
-    next_returns = signals.labels(exp_dir, cfg.models[0], cfg.split).reindex(index=signal.index)
+        dates = dates[-cfg.last_days:]
+    print(f"Backtest {dates[0].date()} -> {dates[-1].date()} ({len(dates)} trading days), "
+          f"start {cfg.budget:,.0f}", flush=True)
 
-    valid_signal = signals.blended_signal(exp_dir, cfg.models, "valid", cfg.confidence, cfg.smoothing_halflife)
-    ic_valid = signals.rank_ic(valid_signal, signals.labels(exp_dir, cfg.models[0], "valid"))
-    # The weights are held for `rebalance_every` days, but a daily signal fades: use the
-    # average IC over the holding period (measured on the validation period), not day 1's.
-    ic_hold = ic_valid
-    if cfg.rebalance_every > 1 and cfg.ic is None:
-        from stockml.portfolio.advisor import ic_by_horizon, prices_wide
-        decay = ic_by_horizon(exp_dir, cfg.models, cfg.rebalance_every, prices_wide(exp_dir))
-        ic_hold = float(decay.mean())
-        print(f"IC per day over a {cfg.rebalance_every}-day holding period: {ic_hold:+.4f} "
-              f"(day 1: {decay[0]:+.4f}, last day: {decay[-1]:+.4f})", flush=True)
-    ic_used = float(np.clip(cfg.ic if cfg.ic is not None else ic_hold, 0.0, 0.2))
-    print(f"Validation rank IC of the blend: {ic_valid:+.4f}; using IC = {ic_used:.4f}"
-          + ("  (no evidence of skill: the optimiser will only minimise risk)" if ic_used == 0 else ""), flush=True)
-
-    realized = signals.realized_volatility(exp_dir)
-    vol = realized.reindex(index=signal.index, columns=signal.columns)
-    if cfg.vol_source != "realized":
-        forecast = signals.model_volatility(exp_dir, cfg.vol_source, cfg.split)
-        vol = forecast.reindex(index=signal.index, columns=signal.columns).combine_first(vol)
-    alpha = ic_used * vol * signal
-
-    # --- risk model ------------------------------------------------------------------
-    prices = pd.read_parquet(exp_dir / "prices.parquet")
-    past_returns = prices.pivot(index="date", columns="ticker", values="close").sort_index().pct_change(fill_method=None)
-    factorvae = FactorVAERisk(exp_dir, cfg.split) if cfg.risk_model == "factorvae" else None
-
-    def risk_for(date, tickers: list[str]) -> RiskModel:
-        if factorvae is not None:
-            return factorvae(date, tickers)
-        return pca_risk(past_returns, date, tickers, vol.loc[date, tickers], cfg.n_factors, cfg.risk_window)
-
-    # --- day by day ------------------------------------------------------------------
+    close = context.close.ffill()              # a missing day keeps the last price
+    next_close = close.shift(-1).fillna(close)
+    next_returns = next_close / close - 1
     cost_rate = cfg.cost_bps / 1e4
-    names = ["optimised", *(["top", "equal_weight"] if cfg.style == "long_only" else ["top_bottom"])]
-    books = {name: Book() for name in names}
+
+    shares, cash = pd.Series(dtype=float), float(cfg.budget)
+    names = ["optimised", "top", "equal_weight"]
+    books = {name: Book() for name in names[1:]}
+    money = {name: float(cfg.budget) for name in names[1:]}      # to charge the comparisons fixed fees
     rows, holdings = [], []
-    dates = signal.index
-    rebalance_days = set(range(0, len(dates), cfg.rebalance_every))
+    rebalance_days = list(range(0, len(dates), cfg.rebalance_every))
     ex_ante_vol, started = np.nan, time.time()
 
     for i, date in enumerate(dates):
-        row = {"date": date}
-        if i in rebalance_days:
-            usable = alpha.loc[date].dropna().index.intersection(vol.loc[date].dropna().index)
-            tickers = list(usable)
-            if cfg.style == "long_only" and cfg.max_weight * len(tickers) < 1:
-                raise ValueError(f"max_weight {cfg.max_weight} is too small for {len(tickers)} stocks: "
-                                 f"they cannot add up to 100%. Use at least {1 / len(tickers):.3f}.")
-            risk = risk_for(date, tickers)
-            current = books["optimised"].weights.reindex(tickers).fillna(0.0).to_numpy()
-            weights = optimise(alpha.loc[date, tickers].to_numpy(), risk, current, cfg.style, cfg.max_weight,
-                               cfg.risk_aversion, cost_rate, cfg.rebalance_every, cfg.gross_exposure)
-            target = pd.Series(weights, index=tickers)
-            ex_ante_vol = np.sqrt(risk.variance(weights))
-            holdings += [{"date": date, "ticker": t, "weight": w} for t, w in target[target != 0].items()]
+        price, price_next = close.loc[date], next_close.loc[date]
+        value = float((shares * price.reindex(shares.index)).sum()) + cash
+        row = {"date": date, "optimised_turnover": 0.0, "optimised_cost": 0.0, "optimised_trades": 0, "fees": 0.0}
+        if i % cfg.rebalance_every == 0:
+            market = context.market(date, held=list(shares.index))
+            in_market = shares.reindex(market.tickers).fillna(0.0)
+            outside = shares.drop(market.tickers, errors="ignore")   # no forecast that day: keep as is
+            scenarios = simulate(market, s.horizon_days, s.scenarios, s.seed + i) \
+                if s.method == "probabilistic" else None
+            trader = Trader(market, s, in_market.to_numpy(), cash, scenarios)
+            choice = trader.choice("rebalance", trader.cost_aware())
+            traded = float((np.abs(choice.shares - in_market.to_numpy()) * market.price).sum())
+            row.update(optimised_turnover=traded / value, optimised_cost=choice.cost / value,
+                       optimised_trades=choice.trades, fees=choice.cost)
+            cash = choice.cash
+            new = pd.Series(choice.shares, index=market.tickers)
+            shares = pd.concat([outside, new[new > 0]])
+            ex_ante_vol = float(np.sqrt(market.risk.variance(choice.weights)))
+            after = float((shares * price.reindex(shares.index)).sum()) + cash
+            holdings += [{"date": date, "ticker": t, "shares": q, "weight": q * price[t] / after}
+                         for t, q in shares.items()]
 
             for name, book in books.items():
-                new = target if name == "optimised" else simple_target(signal.loc[date, tickers], cfg.style,
-                                                                        cfg.top_frac, name)
-                turnover = book.rebalance(new)
+                turnover, changed = book.rebalance(simple_target(market.signal, cfg.top_frac, name)
+                                                   if name == "top" else
+                                                   simple_target(context.signal.loc[date], cfg.top_frac, name))
                 row[f"{name}_turnover"] = turnover
-                row[f"{name}_cost"] = turnover * cost_rate
+                row[f"{name}_cost"] = turnover * cost_rate + changed * cfg.fee_per_trade / money[name]
+                row[f"{name}_trades"] = changed
 
-            done = len([d for d in rebalance_days if d <= i])
+            done = rebalance_days.index(i) + 1
             write_progress(out, "running", done, len(rebalance_days), time.time() - started)
-            if done % 10 == 0 or done == len(rebalance_days):
-                print(f"  rebalance {done}/{len(rebalance_days)} ({date.date()}): {int((target != 0).sum())} "
-                      f"positions, predicted volatility {ex_ante_vol * np.sqrt(TRADING_DAYS):.1%} a year", flush=True)
+            if done % 10 == 0 or done == len(rebalance_days) or cfg.rebalance_every >= 5:
+                print(f"  {date.date()}: value {value:,.0f}, {choice.trades} trades (costs {choice.cost:,.2f}), "
+                      f"{len(shares)} positions, cash {cash / value:.0%}", flush=True)
 
+        # the optimised account, in money
+        value_next = float((shares * price_next.reindex(shares.index)).sum()) + cash
+        fees = row["fees"]
+        row["optimised_net"] = value_next / value - 1
+        row["optimised_gross"] = (value_next + fees) / value - 1
+        row["value"] = value_next
+        row["cash_share"] = cash / value_next if value_next > 0 else np.nan
         for name, book in books.items():
             gross = book.earn(next_returns.loc[date])
             row[f"{name}_gross"] = gross
             row[f"{name}_net"] = gross - row.get(f"{name}_cost", 0.0)
-        optimised = books["optimised"].weights
-        row["positions"] = int((optimised.abs() > 1e-4).sum())
-        row["top10_share"] = float(optimised.abs().nlargest(10).sum() / max(optimised.abs().sum(), 1e-12))
-        row["long"] = float(optimised[optimised > 0].sum())
-        row["short"] = float(-optimised[optimised < 0].sum())
+            money[name] *= 1 + row[f"{name}_net"]
+        weights = shares * price_next.reindex(shares.index) / value_next if value_next > 0 else shares * 0
+        row["positions"] = int((shares > 0).sum())
+        row["top10_share"] = float(weights.nlargest(10).sum() / max(weights.sum(), 1e-12)) if len(weights) else 0.0
+        row["long"], row["short"] = float(weights.sum()), 0.0
         row["ex_ante_vol"] = ex_ante_vol
         rows.append(row)
 
-    daily = pd.DataFrame(rows).fillna({f"{n}_{c}": 0.0 for n in names for c in ("turnover", "cost")})
+    daily = pd.DataFrame(rows).fillna({f"{n}_{c}": 0.0 for n in names for c in ("turnover", "cost", "trades")})
     benchmarks = add_benchmarks(daily, cfg.benchmarks)
     daily.to_parquet(out / "daily.parquet")
     pd.DataFrame(holdings).to_parquet(out / "weights.parquet")
 
-    summary = {"ic_validation": ic_valid, "ic_holding_period": ic_hold, "ic_used": ic_used, "strategies": {}}
+    years = len(daily) / TRADING_DAYS
+    summary = {"ic_validation": context.ic_next_day, "ic_holding_period": context.cumulative_ic,
+               "ic_used": context.cumulative_ic, "strategies": {}}
     for name in names:
         stats = performance(daily[f"{name}_net"])
         stats["gross_annual_return"] = float(daily[f"{name}_gross"].mean() * TRADING_DAYS)
-        stats["turnover_per_year"] = float(daily[f"{name}_turnover"].sum() / len(daily) * TRADING_DAYS)
-        stats["cost_per_year"] = float(daily[f"{name}_cost"].sum() / len(daily) * TRADING_DAYS)
+        stats["turnover_per_year"] = float(daily[f"{name}_turnover"].sum() / years)
+        stats["cost_per_year"] = float(daily[f"{name}_cost"].sum() / years)
+        stats["trades_per_year"] = float(daily[f"{name}_trades"].sum() / years)
         summary["strategies"][name] = stats
     for name in benchmarks:
         summary["strategies"][name] = {**performance(daily[f"{name}_net"]), "gross_annual_return":
                                         float(daily[f"{name}_net"].mean() * TRADING_DAYS),
-                                        "turnover_per_year": 0.0, "cost_per_year": 0.0}
+                                        "turnover_per_year": 0.0, "cost_per_year": 0.0, "trades_per_year": 0.0}
     summary["benchmarks"] = benchmarks
     summary["relative"] = [{"portfolio": name, "benchmark": bench, **relative(daily[f"{name}_net"],
                                                                              daily[f"{bench}_net"])}
@@ -251,12 +242,15 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         "average_positions": float(daily["positions"].mean()),
         "predicted_volatility": float(daily["ex_ante_vol"].mean() * np.sqrt(TRADING_DAYS)),
         "realised_volatility": summary["strategies"]["optimised"]["annual_volatility"],
+        "start_value": float(cfg.budget), "end_value": float(daily["value"].iloc[-1]),
+        "fees_paid": float(daily["fees"].sum()),
+        "average_cash": float(daily["cash_share"].mean()),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     write_progress(out, "done", 1, 1, time.time() - started)
-    s = summary["strategies"]["optimised"]
-    print(f"Done: optimised net Sharpe {s['sharpe']:.2f}, return {s['annual_return']:.1%} a year, "
-          f"turnover {s['turnover_per_year']:.1f}x a year", flush=True)
+    o = summary["optimised"]
+    print(f"Done: {o['start_value']:,.0f} -> {o['end_value']:,.0f}; net Sharpe "
+          f"{summary['strategies']['optimised']['sharpe']:.2f}; costs paid {o['fees_paid']:,.0f}", flush=True)
     return out
 
 

@@ -98,42 +98,47 @@ def test_run_saves_distribution_results(experiment):
     assert not (experiment / "reversal" / "test_distribution.parquet").exists()
 
 
-@pytest.mark.parametrize("style", ["long_only", "long_short"])
-def test_portfolio_backtest(experiment, style):
+@pytest.mark.parametrize("method", ["deterministic", "probabilistic"])
+def test_portfolio_backtest_replays_the_optimiser(experiment, method):
     from stockml.portfolio.backtest import run_portfolio
     from stockml.portfolio.config import PortfolioConfig
-    cfg = PortfolioConfig(name=style, models=["reversal"], style=style, max_weight=0.3, n_factors=3,
-                          risk_window=60, vol_source="ewma_vol", rebalance_every=5)
+    cfg = PortfolioConfig(name=method, models=["reversal"], method=method, vol_model="ewma_vol", budget=10_000,
+                          fee_per_trade=2.0, max_weight=0.3, rebalance_every=5, scenarios=300)
     out = run_portfolio(experiment, cfg)
     summary = json.loads((out / "summary.json").read_text())
-    assert "optimised" in summary["strategies"]
+    daily = pd.read_parquet(out / "daily.parquet")
     weights = pd.read_parquet(out / "weights.parquet")
-    per_day = weights.groupby("date")["weight"]
-    if style == "long_only":
-        assert (weights["weight"] >= -1e-6).all()
-        np.testing.assert_allclose(per_day.sum(), 1, atol=1e-3)
-    else:
-        np.testing.assert_allclose(per_day.sum(), 0, atol=1e-3)
-    assert weights["weight"].abs().max() <= 0.3 + 1e-4
+    assert {"optimised", "top", "equal_weight"} <= set(summary["strategies"])
+    assert (weights["shares"] == np.floor(weights["shares"])).all() and (weights["shares"] > 0).all()
+    assert weights.groupby("date")["weight"].sum().max() <= 1 + 1e-9            # never more than the money
+    assert (daily["cash_share"] >= -1e-9).all()
+    # value bookkeeping: compounding the daily net returns gives the final value
+    assert summary["optimised"]["end_value"] == pytest.approx(10_000 * (1 + daily["optimised_net"]).prod(), rel=1e-9)
+    # fixed fees are charged: at least 2 per trade
+    assert summary["optimised"]["fees_paid"] >= 2.0 * daily["optimised_trades"].sum() - 1e-9
+    # trades only on rebalance days
+    assert (daily.loc[daily.index % 5 != 0, "optimised_trades"] == 0).all()
 
 
-def test_optimiser_respects_limits():
-    from stockml.portfolio.optimizer import optimise
-    from stockml.portfolio.risk import RiskModel
-    n = 20
-    alpha = np.linspace(-1, 1, n) * 1e-3
-    risk = RiskModel(tickers=[str(i) for i in range(n)], exposures=np.zeros((n, 1)), idio=np.full(n, 1e-4))
-    w = optimise(alpha, risk, np.zeros(n), "long_only", max_weight=0.1, risk_aversion=1.0, cost=0.0,
-                 holding_days=1, gross_exposure=2.0)
-    assert w.sum() == pytest.approx(1, abs=1e-4) and w.max() <= 0.1 + 1e-5 and w.min() >= -1e-6
-    assert w[-1] > w[0]   # the best stock gets more weight
+def test_backtest_and_optimiser_make_the_same_decision(experiment):
+    from stockml.portfolio.advisor import advise
+    from stockml.portfolio.backtest import run_portfolio
+    from stockml.portfolio.config import PortfolioConfig
+    cfg = PortfolioConfig(name="same", models=["reversal"], budget=10_000, max_weight=0.3, rebalance_every=5,
+                          last_days=10)
+    out = run_portfolio(experiment, cfg)
+    weights = pd.read_parquet(out / "weights.parquet")
+    first = weights[weights["date"] == weights["date"].min()].set_index("ticker")["shares"]
+    advice = advise(experiment, cfg.advisor_settings(), {}, date=weights["date"].min())
+    trades = advice["trades"].set_index("ticker")["target_shares"]
+    pd.testing.assert_series_equal(first.sort_index(), trades[trades > 0].sort_index(), check_names=False)
 
 
 def test_portfolio_cli_help():
     import subprocess
     import sys
     result = subprocess.run([sys.executable, "-m", "stockml.portfolio", "--help"], capture_output=True, text=True)
-    assert result.returncode == 0 and "--risk-aversion" in result.stdout
+    assert result.returncode == 0 and "--fee-per-trade" in result.stdout
 
 
 def test_newest_day_is_forecast(experiment):
@@ -188,8 +193,8 @@ def test_benchmark_from_stooq_zip_and_comparison(experiment, tmp_path, monkeypat
         archive.writestr("data/daily/us/nyse etfs/spy.us.txt", "\n".join([header, *rows]))
     assert benchmarks.from_stooq_zip(path, ["SPY", "URTH"]) == {"SPY": "ok", "URTH": "not in the zip"}
 
-    cfg = PortfolioConfig(name="vs_spy", models=["reversal"], max_weight=0.3, n_factors=3, risk_window=60,
-                          rebalance_every=5, last_days=40, benchmarks=["SPY"])
+    cfg = PortfolioConfig(name="vs_spy", models=["reversal"], max_weight=0.3, rebalance_every=5, last_days=40,
+                          benchmarks=["SPY"])
     out = run_portfolio(experiment, cfg)
     summary = json.loads((out / "summary.json").read_text())
     assert summary["period"]["days"] == 40 and "SPY" in summary["strategies"]

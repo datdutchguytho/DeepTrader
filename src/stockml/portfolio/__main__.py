@@ -1,6 +1,6 @@
 """Command line: python -m stockml.portfolio --exp-dir runs/<experiment> --name blend --models lightgbm gru
 
-Every setting of ``PortfolioConfig`` is an option (``--max-weight 0.03``, ``--style long_short``, ...);
+Every setting of ``PortfolioConfig`` is an option (``--max-weight 0.03``, ``--rebalance-every 21``, ``--method probabilistic``, ...);
 ``--help`` lists them with their explanations.
 """
 
@@ -26,8 +26,8 @@ def main() -> None:
         default = spec.default_factory() if spec.default_factory is not MISSING else spec.default
         option = f"--{spec.name.replace('_', '-')}"
         help_text = spec.metadata.get("help", "").replace("%", "%%")
-        if isinstance(default, bool):
-            parser.add_argument(option, action="store_true", help=help_text)
+        if isinstance(default, bool):   # --whole-shares / --no-whole-shares
+            parser.add_argument(option, action=argparse.BooleanOptionalAction, default=default, help=help_text)
         elif isinstance(default, list):
             parser.add_argument(option, nargs="*", default=default, help=help_text)
         elif spec.name == "ic":
