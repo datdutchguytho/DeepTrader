@@ -15,6 +15,7 @@ page_setup("DeepTrader", "📈", "Compare machine-learning models that rank stoc
 steps = [column for _ in range(3) for column in st.columns(3)]
 for column, (page, icon, title, text) in zip(steps, [
     ("pages/1_Data.py", "🗂️", "1 · Data", "Download prices, upload a CSV or generate a synthetic market."),
+    ("pages/2_Models.py", "⚙️", "Models", "Every model's hyper-parameters, explained, with presets and checks."),
     ("pages/2_Train.py", "🏋️", "2 · Train", "Pick a dataset, models and settings; start an experiment."),
     ("pages/3_Monitor.py", "📡", "3 · Monitor", "Live progress, losses and the log while it trains."),
     ("pages/4_Results.py", "🏁", "4 · Results", "Compare models: IC, backtests, attention, and more."),

@@ -77,7 +77,8 @@ class Trainer:
         self.monitor = "loss" if self.distributional else cfg.monitor
         self.optimizer = torch.optim.AdamW(net.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
         self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-            self.optimizer, mode="max" if self.monitor == "rank_ic" else "min", factor=0.5, patience=2
+            self.optimizer, mode="max" if self.monitor == "rank_ic" else "min", factor=cfg.lr_decay_factor,
+            patience=cfg.lr_decay_patience
         )
 
     def _batch(self, batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:

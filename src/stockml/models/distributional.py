@@ -37,9 +37,10 @@ from stockml.models.stocknet import DistributionNet
 
 class StudentTGRU(DistributionNet):
     def __init__(self, n_features: int, n_market_features: int, hidden_size: int = 32,
-                 dropout: float = 0.1, min_df: float = 2.5, **_):
+                 dropout: float = 0.1, min_df: float = 2.5, num_layers: int = 1, **_):
         super().__init__()
-        self.gru = nn.GRU(n_features + n_market_features, hidden_size, batch_first=True)
+        self.gru = nn.GRU(n_features + n_market_features, hidden_size, num_layers=num_layers, batch_first=True,
+                          dropout=dropout if num_layers > 1 else 0.0)
         self.dropout = nn.Dropout(dropout)
         self.loc_head = nn.Linear(hidden_size, 1)
         self.scale_head = nn.Linear(hidden_size, 1)

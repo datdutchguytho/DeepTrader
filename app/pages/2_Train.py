@@ -5,6 +5,7 @@ file in configs/ and can be saved back as one, so a run is always reproducible f
 command line with ``python -m stockml.run --config <file>``.
 """
 
+import hashlib
 from dataclasses import fields
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ import yaml
 
 import _paths  # noqa: F401  (finds the stockml package; see app/_paths.py)
 
-from stockml import jobs
+from stockml import jobs, model_settings
 from stockml.advice import check, merge_fixes
 from stockml.config import (BacktestConfig, DataConfig, TrainConfig, config_from_dict, config_to_yaml,
                             describe, load_config, read_header)
@@ -114,13 +115,27 @@ chosen = st.multiselect("Models to train (in this order)", ALL_MODELS, default=l
                         key=f"{key}_models", help="Each model runs in its own process, one after another.")
 st.dataframe(pd.DataFrame({"model": chosen, "what it is": [DESCRIPTIONS.get(m, "") for m in chosen]}),
              hide_index=True, width="stretch")
-with st.expander("Model hyper-parameters (YAML)"):
-    st.caption("Sizes of the networks, dropout, etc. Empty `{}` = the defaults in the model's module. "
-               "See the Model Docs page for what each parameter does.")
+saved = model_settings.load()
+from_page = [m for m in chosen if saved.get(m)]
+c = st.columns([3, 1])
+c[0].caption(("Using your settings from the Models page for " + ", ".join(f"**{m}**" for m in from_page)
+              + "; the other models use the config file's values." if from_page else
+              "All models use the config file's values (nothing saved on the Models page).")
+             + " Each model's own training settings (e.g. a smaller batch) override section 4.")
+if c[1].button("⚙️ Edit on the Models page", width="stretch"):
+    if chosen:
+        st.session_state.ms_model = chosen[0]
+    st.switch_page("pages/2_Models.py")
+# the text area resets when the saved settings change
+params_key = f"{key}_params_{'_'.join(chosen)}_{hashlib.md5(repr(saved).encode()).hexdigest()[:8]}"
+with st.expander("Model hyper-parameters (YAML, for this run only)"):
+    st.caption("The config file's values with the Models page's settings on top. Edit here for a one-off "
+               "change; for settings you want to keep, use the Models page. `train:` inside a model = its own "
+               "training settings.")
     params_text = st.text_area(
-        "hyper-parameters", yaml.safe_dump({m: base.models.get(m, {}) for m in chosen}, sort_keys=False,
-                                           default_flow_style=None),
-        height=200, key=f"{key}_params_{'_'.join(chosen)}", label_visibility="collapsed")
+        "hyper-parameters", yaml.safe_dump(model_settings._plain(model_settings.apply(
+            {m: base.models.get(m, {}) for m in chosen}, saved)), sort_keys=False, default_flow_style=None),
+        height=200, key=params_key, label_visibility="collapsed")
 try:
     params = yaml.safe_load(params_text) or {}
 except yaml.YAMLError as error:
@@ -129,7 +144,8 @@ except yaml.YAMLError as error:
 
 # -------------------------------------------------------------- 4. settings --
 st.subheader("4 · Training settings")
-st.caption("These apply to the neural networks. LightGBM and the baselines ignore most of them.")
+st.caption("Shared by all neural networks, unless a model has its own value (Models page). LightGBM and the "
+           "baselines ignore them.")
 c = st.columns(4)
 train_values = {spec.name: setting(base.train, TrainConfig, spec.name, column=c[i % 4])
                 for i, spec in enumerate(fields(TrainConfig))}
@@ -180,8 +196,8 @@ with st.expander(title, expanded=counts["error"] + counts["warning"] > 0):
         pending = {f"{key}_TrainConfig_{k}": v for k, v in fixes["train"].items()}
         pending |= {f"{key}_DataConfig_{k}": v for k, v in fixes["data"].items()}
         if fixes["models"]:
-            new_params = {m: {**(params.get(m) or {}), **fixes["models"].get(m, {})} for m in chosen}
-            pending[f"{key}_params_{'_'.join(chosen)}"] = yaml.safe_dump(
+            new_params = {m: model_settings.merge(params.get(m), fixes["models"].get(m)) for m in chosen}
+            pending[params_key] = yaml.safe_dump(
                 new_params, sort_keys=False, default_flow_style=None)
         st.session_state[f"{key}_pending"] = pending
         st.rerun()

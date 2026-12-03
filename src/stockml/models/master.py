@@ -36,7 +36,7 @@ from stockml.models.layers import AttentionBlock, PositionalEncoding
 class MASTER(StockNet):
     def __init__(self, n_features: int, n_market_features: int, d_model: int = 64,
                  t_heads: int = 4, s_heads: int = 2, dropout: float = 0.3,
-                 gate_temperature: float = 5.0, **_):
+                 gate_temperature: float = 5.0, ff_mult: int = 2, **_):
         super().__init__()
         self.n_features = n_features
         self.gate = nn.Linear(n_market_features, n_features)
@@ -44,8 +44,8 @@ class MASTER(StockNet):
 
         self.feature_layer = nn.Linear(n_features, d_model)
         self.position = PositionalEncoding(d_model)
-        self.intra_stock = AttentionBlock(d_model, t_heads, dropout)
-        self.inter_stock = AttentionBlock(d_model, s_heads, dropout)
+        self.intra_stock = AttentionBlock(d_model, t_heads, dropout, ff_mult)
+        self.inter_stock = AttentionBlock(d_model, s_heads, dropout, ff_mult)
         self.temporal_query = nn.Linear(d_model, d_model, bias=False)
         self.head = nn.Linear(d_model, 1)
         self._insights: dict[str, torch.Tensor] = {}

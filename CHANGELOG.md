@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-12-03)
+
+* **Models page**: every hyper-parameter of all 18 models with an explanation, default and
+  range, grouped (architecture, regularisation, training, prediction); changed values are
+  marked; presets per model (small for a CPU, default, large for a GPU, ...); checks against
+  a dataset's size; the number of weights of a network; a table of all models with your
+  settings. Saved to `data/model_settings.yaml` (only the changes) and used by the Train
+  page on top of the config file. The catalogue is `stockml/models/params.py`; a test checks
+  it against the defaults in the code.
+* **Training settings per model**: `models: {master: {train: {batch_size: 2}}}` overrides the
+  shared `train:` section for one model. The checks look at each model's own settings and
+  put a suggested fix where the setting lives. `params.json` records what each model used.
+* **New settings**: `lr_decay_factor` and `lr_decay_patience` (the learning-rate schedule was
+  fixed at 0.5 / 2 epochs), `ff_mult` for the attention models, `encoder_layers` for
+  cross_attention, `num_layers` for gru_t and factorvae. Defaults keep the old behaviour.
+
 ## 0.3.0 (2026-12-03)
 
 * **Docs page rebuilt**: grouped navigation (Start, Using the lab, The maths, Models), search

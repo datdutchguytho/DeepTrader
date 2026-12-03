@@ -28,18 +28,20 @@ import subprocess
 import sys
 import time
 import traceback
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from stockml.config import ExperimentConfig, load_config
+from stockml.config import ExperimentConfig, load_config, split_model_params, train_for
 from stockml.timefmt import format_duration
 from stockml.data.dataset import MarketData, build_market_data, live_view
 from stockml.evaluation import evaluate, predictions_frame
 from stockml.evaluation.probabilistic import distribution_frame, evaluate_distribution
 from stockml.models import build_predictor
+from stockml.models.registry import NEURAL_NETS
 from stockml.training.run_logger import SKIP_FILE, RunLogger
 
 
@@ -62,11 +64,13 @@ def save_experiment_info(exp_dir: Path, cfg: ExperimentConfig, data: MarketData)
 def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, exp_dir: Path) -> None:
     """Fit, predict, evaluate and save one model (runs inside a worker process)."""
     logger = RunLogger(exp_dir / name)
-    logger.save_json("params.json", params)
+    params, _ = split_model_params(params)
+    train = train_for(cfg, name)
+    logger.save_json("params.json", {**params, "train": asdict(train)} if name in NEURAL_NETS else params)
     logger.status("starting")
     started = time.time()
     try:
-        predictor = build_predictor(name, params, cfg.train)
+        predictor = build_predictor(name, params, train)
         logger.status("training", progress=0.0)
         predictor.fit(data, logger)
 

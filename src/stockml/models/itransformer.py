@@ -31,11 +31,11 @@ from stockml.models.layers import AttentionBlock
 class ITransformer(StockNet):
     def __init__(self, n_features: int, lookback: int, n_stocks: int, d_model: int = 64,
                  n_heads: int = 4, n_layers: int = 2, dropout: float = 0.1,
-                 use_stock_embedding: bool = True, **_):
+                 use_stock_embedding: bool = True, ff_mult: int = 2, **_):
         super().__init__()
         self.embed = nn.Sequential(nn.Linear(lookback * n_features, d_model), nn.Dropout(dropout))
         self.stock_embedding = nn.Embedding(n_stocks, d_model) if use_stock_embedding else None
-        self.blocks = nn.ModuleList([AttentionBlock(d_model, n_heads, dropout) for _ in range(n_layers)])
+        self.blocks = nn.ModuleList([AttentionBlock(d_model, n_heads, dropout, ff_mult) for _ in range(n_layers)])
         self.norm = nn.LayerNorm(d_model)
         self.head = nn.Linear(d_model, 1)
 

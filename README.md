@@ -26,13 +26,16 @@ The dashboard is a workflow:
    (`d_us_txt.zip`), upload your own CSV, or generate a synthetic market with a planted
    lead-lag effect. Datasets are saved under `data/datasets/` and reused, so the
    download happens once.
-2. **Train**: start from a config file (each one explains itself), pick a dataset and
+2. **Models** (optional): every hyper-parameter of every model, explained, with presets and
+   checks; set a model's own training settings (e.g. a smaller batch for MASTER). Saved
+   settings are used by the Train page.
+3. **Train**: start from a config file (each one explains itself), pick a dataset and
    models, adjust any setting (hover ⓘ for what it does), press **Start**.
    `quick_test.yaml` checks the installation in under a minute.
-3. **Monitor**: opens automatically. Shows the stage (loading data / training / done),
+4. **Monitor**: opens automatically. Shows the stage (loading data / training / done),
    overall progress, a per-model table with epoch, batch, losses, validation rank IC
    and time left, live curves, the program's log, and a **Stop** button.
-4. **Results** and **Model Insights**: compare the models.
+5. **Results** and **Model Insights**: compare the models.
 
 The same from a terminal:
 

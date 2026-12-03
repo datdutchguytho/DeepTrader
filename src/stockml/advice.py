@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import ast
 import importlib.util
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from stockml.config import ExperimentConfig
+from stockml.config import ExperimentConfig, split_model_params, train_for
 
 ATTENTION = {"itransformer", "cross_attention", "cross_attention_off", "dtml", "master"}
 NEURAL = ATTENTION | {"lstm", "gru", "gru_t", "factorvae"}
@@ -121,29 +121,47 @@ def check(cfg: ExperimentConfig, n_stocks: int | None, n_days: int | None) -> li
                           "day's return, a small look-ahead. Use at least 1.", fix={"data": {"embargo_days": 1}}))
 
     # ----------------------------------------------------------- training settings --
-    if neural:
+    # Models with the same effective training settings are checked together; a model's own
+    # override (models: {m: {train: {...}}}) gets the fix, otherwise the shared section does.
+    groups: dict[tuple, list[str]] = {}
+    for m in neural:
+        groups.setdefault(tuple(sorted(asdict(train_for(cfg, m)).items())), []).append(m)
+    for group in groups.values():
+        t = train_for(cfg, group[0])
+        label = "training" if len(groups) == 1 else ", ".join(group)
+
+        def tf(values: dict, group=group) -> dict:
+            fix: dict = {}
+            for key, value in values.items():
+                own = [m for m in group if key in split_model_params(cfg.models.get(m))[1]]
+                for m in own:
+                    fix.setdefault("models", {}).setdefault(m, {}).setdefault("train", {})[key] = value
+                if len(own) < len(group):
+                    fix.setdefault("train", {})[key] = value
+            return fix
+
         if t.patience >= t.epochs:
-            out.append(Advice("warning", "training", f"patience ({t.patience}) ≥ epochs ({t.epochs}): early "
+            out.append(Advice("warning", label, f"patience ({t.patience}) ≥ epochs ({t.epochs}): early "
                               "stopping never triggers, so the last epoch's weights compete with the best.",
-                              fix={"train": {"patience": max(2, t.epochs // 4)}}))
+                              fix=tf({"patience": max(2, t.epochs // 4)})))
         if t.lr > 1e-2:
-            out.append(Advice("warning", "training", f"Learning rate {t.lr:g} is high for AdamW; training may "
-                              "diverge.", fix={"train": {"lr": 1e-3}}))
+            out.append(Advice("warning", label, f"Learning rate {t.lr:g} is high for AdamW; training may "
+                              "diverge.", fix=tf({"lr": 1e-3})))
         if t.lr < 1e-5:
-            out.append(Advice("tip", "training", f"Learning rate {t.lr:g} is very low; training will barely "
-                              "move.", fix={"train": {"lr": 1e-4}}))
+            out.append(Advice("tip", label, f"Learning rate {t.lr:g} is very low; training will barely "
+                              "move.", fix=tf({"lr": 1e-4})))
         if n_days:
             train_days = max(int((n_days - d.lookback) * d.train_frac), 1)
             steps = train_days / max(t.batch_size, 1)
             if steps < 20:
                 new = max(1, train_days // 40)
-                out.append(Advice("tip", "training", f"batch_size {t.batch_size} gives only ~{steps:.0f} gradient "
+                out.append(Advice("tip", label, f"batch_size {t.batch_size} gives only ~{steps:.0f} gradient "
                                   f"steps per epoch; a smaller batch learns more per epoch.",
-                                  fix={"train": {"batch_size": new}}))
+                                  fix=tf({"batch_size": new})))
         if n_stocks:
-            attention = [m for m in neural if m in ATTENTION]
+            attention = [m for m in group if m in ATTENTION]
             if attention:
-                heads = max(int((cfg.models.get(m) or {}).get("n_heads", 4)) for m in attention)
+                heads = max(int(split_model_params(cfg.models.get(m))[0].get("n_heads", 4)) for m in attention)
                 # attention weights per layer: batch x heads x N x N floats, ~3x for training
                 gb = t.batch_size * heads * n_stocks ** 2 * 4 * 3 / 1e9
                 if gb > 2:
@@ -151,30 +169,30 @@ def check(cfg: ExperimentConfig, n_stocks: int | None, n_days: int | None) -> li
                     out.append(Advice("warning", ", ".join(attention),
                                       f"Attention across {n_stocks} stocks needs ~{gb:.1f} GB per layer with "
                                       f"batch_size {t.batch_size}: may run out of memory (the worker is then "
-                                      "killed).", fix={"train": {"batch_size": fit}}))
+                                      "killed).", fix=tf({"batch_size": fit})))
         if t.mc_dropout_samples > 0:
-            no_dropout = [m for m in neural if float((cfg.models.get(m) or {}).get("dropout",
+            no_dropout = [m for m in group if float(split_model_params(cfg.models.get(m))[0].get("dropout",
                                                      defaults_of(m).get("dropout") or 0) or 0) == 0]
             if no_dropout:
                 out.append(Advice("warning", ", ".join(no_dropout), "mc_dropout_samples > 0 but dropout is 0: "
                                   "every sample is the same, so there is no uncertainty to measure."))
-            out.append(Advice("tip", "training", f"MC dropout predicts {t.mc_dropout_samples} extra times per "
+            out.append(Advice("tip", label, f"MC dropout predicts {t.mc_dropout_samples} extra times per "
                               "model: prediction takes that much longer."))
         if t.loss == "ic":
-            dist = [m for m in neural if m in DISTRIBUTIONAL]
+            dist = [m for m in group if m in DISTRIBUTIONAL]
             if dist:
                 out.append(Advice("tip", ", ".join(dist), "loss = ic is ignored here: these models train on "
                                   "their likelihood."))
-        if t.monitor == "rank_ic" and any(m in DISTRIBUTIONAL for m in neural):
-            out.append(Advice("tip", ", ".join(m for m in neural if m in DISTRIBUTIONAL),
+        if t.monitor == "rank_ic" and any(m in DISTRIBUTIONAL for m in group):
+            out.append(Advice("tip", ", ".join(m for m in group if m in DISTRIBUTIONAL),
                               "These models early-stop on the validation loss (likelihood), not on rank IC."))
-    elif models and all(m in NOTHING_TO_TRAIN | ZERO_SHOT | {"lightgbm"} for m in models):
+    if not neural and models and all(m in NOTHING_TO_TRAIN | ZERO_SHOT | {"lightgbm"} for m in models):
         out.append(Advice("tip", "training", "None of the chosen models is a neural network: the training "
                           "settings (epochs, batch size, learning rate, ...) don't apply."))
 
     # ------------------------------------------------------------ per model --
     for model in models:
-        params = cfg.models.get(model) or {}
+        params, _ = split_model_params(cfg.models.get(model))
         defaults = defaults_of(model)
         known = set(defaults) | {"cell", "use_cross_attention"}
         unknown = sorted(k for k in params if known and k not in known)
@@ -244,7 +262,12 @@ def merge_fixes(advice: list[Advice]) -> dict:
         for section, values in a.fix.items():
             if section == "models":
                 for model, params in values.items():
-                    merged["models"].setdefault(model, {}).update(params)
+                    target = merged["models"].setdefault(model, {})
+                    for key, value in params.items():
+                        if key == "train":
+                            target.setdefault("train", {}).update(value)
+                        else:
+                            target[key] = value
             else:
                 merged[section].update(values)
     return merged

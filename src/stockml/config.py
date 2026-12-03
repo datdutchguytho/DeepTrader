@@ -79,6 +79,8 @@ class TrainConfig:
     monitor: str = opt("rank_ic", "validation score used for early stopping", choices=["rank_ic", "loss"])
     loss: str = opt("mse", "training loss: mean squared error, or negative daily correlation",
                     choices=["mse", "ic"])
+    lr_decay_factor: float = opt(0.5, "multiply the learning rate by this when validation stalls (1 = never)")
+    lr_decay_patience: int = opt(2, "epochs without a better validation score before the learning rate drops")
     grad_clip: float = opt(1.0, "clip the gradient norm to this value (stabilises training)")
     seed: int = opt(42, "random seed for weight initialisation and shuffling")
     device: str = opt("auto", "hardware: auto picks CUDA, then Apple MPS, then CPU",
@@ -146,6 +148,32 @@ def config_from_dict(raw: dict[str, Any]) -> ExperimentConfig:
         cfg.models = {name: {} for name in cfg.models}
     cfg.models = {name: (params or {}) for name, params in cfg.models.items()}
     return cfg
+
+
+# Training settings a model may set for itself (``models: {master: {train: {batch_size: 2}}}``).
+# The device and the log interval stay the same for the whole experiment.
+PER_MODEL_TRAIN = ("epochs", "batch_size", "lr", "weight_decay", "patience", "monitor", "loss",
+                   "lr_decay_factor", "lr_decay_patience", "grad_clip", "seed", "mc_dropout_samples")
+
+
+def split_model_params(params: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A model's entry in ``models`` -> (its own hyper-parameters, its training overrides)."""
+    params = dict(params or {})
+    train = params.pop("train", None) or {}
+    return params, dict(train)
+
+
+def train_for(cfg: ExperimentConfig, model: str) -> TrainConfig:
+    """The training settings of one model: the shared ``train`` section plus the model's overrides."""
+    from dataclasses import replace
+
+    _, overrides = split_model_params(cfg.models.get(model))
+    unknown = sorted(set(overrides) - set(PER_MODEL_TRAIN))
+    if unknown:
+        raise ValueError(f"{model}: unknown training setting(s) {', '.join(unknown)}; "
+                         f"a model may set {', '.join(PER_MODEL_TRAIN)}")
+    types = {f.name: type(f.default) for f in fields(TrainConfig)}
+    return replace(cfg.train, **{k: types[k](v) for k, v in overrides.items()})
 
 
 def config_to_yaml(cfg: ExperimentConfig) -> str:

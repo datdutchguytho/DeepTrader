@@ -48,11 +48,35 @@ backtest:                     # how scores become the portfolios on the Results 
 
 models:                       # name: {hyper-parameters}, trained in this order
   reversal: {}
-  lightgbm: {}
+  lightgbm: {num_leaves: 15}
   gru: {hidden_size: 32, dropout: 0.2}
+  master:
+    d_model: 32
+    train: {batch_size: 2}    # this model's own training settings (see below)
 ```
+
+### Training settings per model
+
+The `train:` section is shared by all neural networks. A model can override any of
+`epochs`, `batch_size`, `lr`, `weight_decay`, `patience`, `monitor`, `loss`,
+`lr_decay_factor`, `lr_decay_patience`, `grad_clip`, `seed` and `mc_dropout_samples` with a
+`train:` block inside its own entry, as `master` does above (attention across many stocks
+needs a lot of memory, so a smaller batch). `device` and `log_every` stay the same for the
+whole run. The settings each model actually used are saved in `runs/<experiment>/<model>/params.json`.
+
+### The Models page
+
+The **Models** page of the dashboard shows every hyper-parameter of every model with an
+explanation, its default and a sensible range, grouped into *Architecture*, *Regularisation*,
+*Training* and *Prediction*. It has presets (small for a CPU, default, large for a GPU),
+checks against a dataset's size, and a count of the network's weights. Saved settings go to
+`data/model_settings.yaml` (only the values that differ from the defaults), and the Train
+page lays them over the chosen config file. A config saved from the Train page contains the
+merged values, so `python -m stockml.run --config <file>` reproduces the run; the command line
+itself does not read `data/model_settings.yaml`.
 
 Settings that are left out take their default. Defaults and explanations for every
 setting are in `src/stockml/config.py`, listed in the table below (on the Docs page),
 and printed by `python -m stockml.config`. Model hyper-parameters are the
-arguments of each model class's `__init__`, described in `docs/models/`.
+arguments of each model class's `__init__`, described in `docs/models/`; the full list with
+explanations and ranges is in `src/stockml/models/params.py` and on the Models page.

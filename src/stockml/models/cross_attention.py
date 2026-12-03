@@ -38,13 +38,14 @@ from stockml.models.layers import AttentionBlock, flatten_stocks
 class CrossStockAttention(StockNet):
     def __init__(self, n_features: int, n_stocks: int, hidden_size: int = 64, n_heads: int = 4,
                  n_layers: int = 1, dropout: float = 0.1, use_cross_attention: bool = True,
-                 use_stock_embedding: bool = True, **_):
+                 use_stock_embedding: bool = True, ff_mult: int = 2, encoder_layers: int = 1, **_):
         super().__init__()
-        self.encoder = nn.GRU(n_features, hidden_size, batch_first=True)
+        self.encoder = nn.GRU(n_features, hidden_size, num_layers=encoder_layers, batch_first=True,
+                              dropout=dropout if encoder_layers > 1 else 0.0)
         self.stock_embedding = nn.Embedding(n_stocks, hidden_size) if use_stock_embedding else None
         self.use_cross_attention = use_cross_attention
         self.blocks = nn.ModuleList(
-            [AttentionBlock(hidden_size, n_heads, dropout) for _ in range(n_layers)]
+            [AttentionBlock(hidden_size, n_heads, dropout, ff_mult) for _ in range(n_layers)]
         )
         self.norm = nn.LayerNorm(hidden_size)
         self.head = nn.Linear(hidden_size, 1)

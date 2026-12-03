@@ -53,12 +53,13 @@ def masked_softmax(scores: torch.Tensor, mask: torch.Tensor, dim: int) -> torch.
 
 class FactorVAE(DistributionNet):
     def __init__(self, n_features: int, hidden_size: int = 32, n_factors: int = 8, n_portfolios: int = 32,
-                 dropout: float = 0.1, kl_weight: float = 1.0, **_):
+                 dropout: float = 0.1, kl_weight: float = 1.0, num_layers: int = 1, **_):
         super().__init__()
         self.kl_weight = kl_weight
         # feature extractor
         self.proj = nn.Sequential(nn.Linear(n_features, hidden_size), nn.LeakyReLU())
-        self.gru = nn.GRU(hidden_size, hidden_size, batch_first=True)
+        self.gru = nn.GRU(hidden_size, hidden_size, num_layers=num_layers, batch_first=True,
+                          dropout=dropout if num_layers > 1 else 0.0)
         self.dropout = nn.Dropout(dropout)
         # factor encoder (posterior; sees tomorrow's returns, training only)
         self.portfolio_weights = nn.Linear(hidden_size, n_portfolios)

@@ -57,6 +57,25 @@ iTransformer, DTML and MASTER are published variants of the last step with diffe
 `gru_t` and `factorvae` replace the single score by a whole return distribution, which the
 **probabilistic** optimiser uses for risk; `ewma_vol` and `garch` are their classical benchmarks.
 
+## Setting the hyper-parameters
+
+Use the **Models** page of the dashboard: every model's settings with explanations, defaults
+and ranges, presets, checks, and per-model training settings (for example a smaller
+`batch_size` only for MASTER). Settings added in 0.4.0:
+
+| Setting | Models | What it does |
+|---|---|---|
+| `ff_mult` | itransformer, master, cross_attention | width of the feed-forward layer in each attention block, as a multiple of the model width (default 2) |
+| `encoder_layers` | cross_attention(_off) | GRU layers in the per-stock encoder |
+| `num_layers` | gru_t, factorvae | stacked GRU layers |
+| `lr_decay_factor`, `lr_decay_patience` | all neural networks | the learning rate is multiplied by the factor after this many epochs without a better validation score (before: fixed at 0.5 and 2) |
+| `num_leaves`, `max_depth`, `min_data_in_leaf`, `feature_fraction`, `bagging_fraction`, `lambda_l1`, `lambda_l2`, `min_gain_to_split`, `learning_rate`, `objective` | lightgbm | the tree settings (these were accepted before, now they are listed and explained) |
+
+With more than one layer, a GRU also applies `dropout` between its layers.
+
+Tune on the validation period only, and change few settings at a time: with daily returns, a
+setting that wins on validation by a small margin has usually just fitted the noise.
+
 ## Which to run first
 
 * **Always**: `random` and `reversal` in the same run. Below `random`'s confidence band a model has

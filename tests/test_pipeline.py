@@ -284,3 +284,52 @@ def test_docs_parse_for_the_dashboard(tmp_path):
     assert parsed.links[0][1].resolve() == (tmp_path / "docs" / "other.md").resolve()
     assert [h.anchor for h in parsed.headings] == ["title", "part", "part-2"]
     assert library.search(library.documents(), "Grinold")
+
+
+def test_model_catalogue_matches_the_code_and_presets_are_valid():
+    from stockml.advice import defaults_of
+    from stockml.config import PER_MODEL_TRAIN
+    from stockml.models.params import SPECS, changed, flatten
+    from stockml.models.registry import ALL_MODELS
+
+    assert set(SPECS) == set(ALL_MODELS)
+    for name, spec in SPECS.items():
+        code = {k: v for k, v in defaults_of(name).items() if v is not None and k != "cell"}
+        own = {p.name: p.default for p in spec.params if not (spec.neural and p.group == "Training")}
+        for key, value in code.items():
+            assert key in own, f"{name}.{key} is missing from the Models page"
+            assert own[key] == value or tuple(own[key]) == value, f"{name}.{key}: {own[key]} != {value}"
+        for label, preset in spec.presets.items():
+            unknown = set(flatten(preset)) - {p.name for p in spec.params}
+            assert not unknown, f"{name} preset {label}: {unknown}"
+            assert set(preset.get("train", {})) <= set(PER_MODEL_TRAIN)
+        assert changed(spec, spec.defaults()) == {}
+    master = SPECS["master"]
+    assert changed(master, {**master.defaults(), "d_model": 32, "batch_size": 2}) == {
+        "d_model": 32, "train": {"batch_size": 2}}
+
+
+def test_per_model_training_settings(tmp_path):
+    import pytest
+
+    from stockml import model_settings
+    from stockml.advice import check, merge_fixes
+    from stockml.config import config_from_dict, train_for
+
+    cfg = config_from_dict({"train": {"epochs": 10, "patience": 3, "batch_size": 8},
+                            "models": {"lstm": {}, "master": {"d_model": 32, "train": {"batch_size": 2,
+                                                                                      "lr": 0.5}}}})
+    assert train_for(cfg, "lstm").batch_size == 8
+    assert train_for(cfg, "master").batch_size == 2 and train_for(cfg, "master").epochs == 10
+    fixes = merge_fixes(check(cfg, 50, 2000))
+    assert fixes["models"]["master"]["train"]["lr"] == 1e-3 and "lr" not in fixes["train"]
+    with pytest.raises(ValueError):
+        train_for(config_from_dict({"models": {"lstm": {"train": {"device": "cpu"}}}}), "lstm")
+
+    path = tmp_path / "model_settings.yaml"
+    model_settings.save({"master": {"d_model": 32, "train": {"batch_size": 2}}, "lstm": {}}, path)
+    saved = model_settings.load(path)
+    assert saved == {"master": {"d_model": 32, "train": {"batch_size": 2}}}
+    merged = model_settings.apply({"master": {"dropout": 0.2, "train": {"lr": 1e-4}}, "gru": {}}, saved)
+    assert merged["master"] == {"dropout": 0.2, "d_model": 32, "train": {"lr": 1e-4, "batch_size": 2}}
+    assert merged["gru"] == {}

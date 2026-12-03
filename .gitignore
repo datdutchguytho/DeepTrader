@@ -12,3 +12,4 @@ data/benchmarks/
 data/isin_map.csv
 runs/
 external/
+data/model_settings.yaml
