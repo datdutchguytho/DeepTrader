@@ -1,0 +1,22 @@
+# QUICK TEST: 4 baselines + LightGBM + one small neural network, 3 epochs.
+# Finishes in under a minute: use it to check that everything is installed.
+name: quick_test
+
+data:
+  source: synthetic
+  lookback: 10
+  synthetic:
+    n_stocks: 20
+    n_days: 600
+
+train:
+  epochs: 3
+  batch_size: 16
+
+models:
+  random: {}
+  historical_mean: {}
+  momentum: {}
+  reversal: {}
+  lightgbm: {}
+  gru: {hidden_size: 16}

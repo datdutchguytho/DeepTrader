@@ -1,12 +1,41 @@
 """DeepTrader dashboard. Start with:  streamlit run app/Home.py"""
 
+import pandas as pd
 import streamlit as st
 
 from stockml.dashboard import charts, loaders
-from stockml.dashboard.ui import frame, page_setup, pick_experiment, show
+from stockml.dashboard.ui import RUNS_DIR, STAGE_ICONS, frame, page_setup, pick_experiment, show, status_table
 
-page_setup("DeepTrader")
-st.caption("Compare machine-learning models that rank stocks by their expected next-day return.")
+page_setup("DeepTrader", "📈", "Compare machine-learning models that rank stocks by their expected "
+                             "next-day return.")
+
+# ---------------------------------------------------------------- workflow --
+steps = st.columns(4)
+for column, (page, icon, title, text) in zip(steps, [
+    ("pages/1_Data.py", "🗂️", "1 · Data", "Download prices, upload a CSV or generate a synthetic market."),
+    ("pages/2_Train.py", "🏋️", "2 · Train", "Pick a dataset, models and settings; start an experiment."),
+    ("pages/3_Monitor.py", "📡", "3 · Monitor", "Live progress, losses and the log while it trains."),
+    ("pages/4_Results.py", "🏁", "4 · Results", "Compare models: IC, backtests, attention, and more."),
+]):
+    with column.container(border=True):
+        st.page_link(page, label=f"**{title}**", icon=icon)
+        st.caption(text)
+
+# ------------------------------------------------------------- experiments --
+st.subheader("Experiments")
+experiments = loaders.list_experiments(RUNS_DIR)
+if not experiments:
+    st.info("No experiments yet. Start with **1 · Data**, or for a 1-minute check of the installation go to "
+            "**2 · Train**, choose `quick_test.yaml` and press Start.")
+    st.stop()
+rows = []
+for path in experiments:
+    state = loaders.experiment_state(path)
+    config = loaders.read_json(path / "config.json", {}).get("data", {})
+    rows.append({"experiment": path.name, "stage": f"{STAGE_ICONS.get(state['stage'], '')} {state['stage']}",
+                 "data": config.get("dataset") or config.get("source", ""),
+                 "models": f"{state.get('done', 0)}/{state.get('total', '?')}"})
+st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 exp_dir = pick_experiment()
 if exp_dir is None:
@@ -26,19 +55,12 @@ for col, split in zip(cols[3:], ["train", "test"]):
 
 # ---------------------------------------------------------------------- run status --
 st.subheader("Runs")
-status = loaders.run_status(exp_dir)
-st.dataframe(
-    status, hide_index=True, width="stretch",
-    column_config={
-        "progress": st.column_config.ProgressColumn("progress", min_value=0, max_value=1),
-        "elapsed_s": st.column_config.NumberColumn("time (s)", format="%.0f"),
-    },
-)
+status_table(loaders.run_status(exp_dir))
 
 # --------------------------------------------------------------------- leaderboard --
 board = loaders.leaderboard(exp_dir, "test")
 if board.empty:
-    st.info("No finished models yet. Watch progress on the **Training** page.")
+    st.info("No finished models yet. Watch progress on the **Monitor** page.")
     st.stop()
 
 st.subheader("Test-period leaderboard")
@@ -74,8 +96,5 @@ with left:
 with right:
     show(charts.cumulative_returns(backtests, "long_short_net", "Long-short strategy after costs (test period)"))
 
-st.markdown(
-    "**Pages:** **Data** explores the prices · **Training** starts runs and shows live curves · "
-    "**Results** compares models in depth · **Model Insights** shows what the models attend to · "
-    "**Model Docs** explains each architecture."
-)
+st.markdown("More: **Results** compares models in depth · **Model Insights** shows what the models attend "
+            "to · **Model Docs** explains each architecture and every setting.")

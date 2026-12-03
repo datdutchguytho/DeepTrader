@@ -40,7 +40,7 @@ standard baseline in Qlib.
 
 ## What to look at in the dashboard
 
-* **Training page**: train vs validation loss per 10 boosting rounds.
+* **Monitor page**: train vs validation loss per 10 boosting rounds.
 * **Model Insights**: feature importance (gain), per lagged feature and summed over lags.
 
 ## References

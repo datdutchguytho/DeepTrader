@@ -35,16 +35,20 @@ def _jsonable(value: Any) -> Any:
 
 
 class RunLogger:
-    def __init__(self, run_dir: str | Path):
+    def __init__(self, run_dir: str | Path, fresh_logs: bool = True):
         self.dir = Path(run_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.started = time.time()
-        for name in ("epochs.jsonl", "steps.jsonl"):
-            (self.dir / name).write_text("")
+        if fresh_logs:  # a model run starts with empty training curves
+            for name in ("epochs.jsonl", "steps.jsonl"):
+                (self.dir / name).write_text("")
 
     def status(self, state: str, **extra: Any) -> None:
-        payload = {"state": state, "elapsed": time.time() - self.started, "updated": time.time(), **extra}
-        self.save_json("status.json", payload)
+        """Overwrite status.json. Fields not given keep their last value (e.g. progress)."""
+        previous = getattr(self, "_status", {})
+        self._status = {**previous, **extra, "state": state,
+                        "elapsed": time.time() - self.started, "updated": time.time()}
+        self.save_json("status.json", self._status)
 
     def log_epoch(self, values: dict[str, Any]) -> None:
         self._append("epochs.jsonl", values)

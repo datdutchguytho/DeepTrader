@@ -1,0 +1,163 @@
+"""Step 2: choose data, models and settings, then start an experiment.
+
+Every setting shows its explanation (hover the ⓘ). The settings can come from a config
+file in configs/ and can be saved back as one, so a run is always reproducible from the
+command line with ``python -m stockml.run --config <file>``.
+"""
+
+from dataclasses import fields
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+import yaml
+
+from stockml import jobs
+from stockml.config import (BacktestConfig, DataConfig, TrainConfig, config_from_dict, config_to_yaml,
+                            describe, load_config, read_header)
+from stockml.dashboard.ui import RUNS_DIR, page_setup
+from stockml.data import datasets
+from stockml.models.registry import ALL_MODELS, DESCRIPTIONS
+
+page_setup("Train", "🏋️", "Step 2 of 3: pick a dataset and models, adjust settings, start. "
+                             "Progress then appears on the Monitor page.")
+
+# ------------------------------------------------------- 1. starting point --
+st.subheader("1 · Start from a config file")
+# Shipped configs first, from quickest to most realistic; then your own saved configs.
+ORDER = ["quick_test.yaml", "synthetic.yaml", "us_stocks.yaml", "csv_example.yaml"]
+config_files = sorted(Path("configs").glob("*.yaml"),
+                      key=lambda p: (ORDER.index(p.name) if p.name in ORDER else len(ORDER), p.name))
+config_path = st.selectbox(
+    "Config file", config_files, format_func=lambda p: f"{p.name} — {read_header(p).splitlines()[0]}"
+    if read_header(p) else p.name,
+    help="A config file is a saved set of choices (data, models, settings). Pick the closest one; "
+         "everything below can be changed.",
+)
+st.info(read_header(config_path) or "(no description in this file)", icon="📄")
+base = load_config(config_path)
+key = f"cfg_{config_path.name}"  # widgets reset when another config file is chosen
+
+
+def setting(section, cls, name: str, label: str | None = None, column=st):
+    """One input widget for a config setting, with its explanation as help text."""
+    spec = next(f for f in fields(cls) if f.name == name)
+    value, help_text = getattr(section, name), spec.metadata.get("help", "")
+    choices, label = spec.metadata.get("choices"), label or name.replace("_", " ")
+    widget_key = f"{key}_{cls.__name__}_{name}"
+    if choices:
+        return column.selectbox(label, choices, index=choices.index(value), help=help_text, key=widget_key)
+    if isinstance(value, bool):
+        return column.checkbox(label, value, help=help_text, key=widget_key)
+    if isinstance(value, int):
+        return int(column.number_input(label, value=value, step=1, help=help_text, key=widget_key))
+    if isinstance(value, float):
+        return float(column.number_input(label, value=value, format="%g", help=help_text, key=widget_key))
+    text = column.text_input(label, value or "", help=help_text, key=widget_key)
+    return text.strip() or None
+
+
+# ----------------------------------------------------------------- 2. data --
+st.subheader("2 · Data")
+table = datasets.list_datasets()
+ready = table[table["status"] == "ready"]["name"].tolist() if not table.empty else []
+options = ["saved dataset", "synthetic (generated on the fly)", "CSV file"]
+default_source = {"dataset": 0, "synthetic": 1, "csv": 2}[base.data.source]
+source = st.radio("Source", options, index=default_source, horizontal=True, key=f"{key}_source",
+                  help="Saved datasets are made on the Data page. Synthetic data is generated from the "
+                       "settings in the config file in a few seconds.")
+data_values: dict = {}
+if source == options[0]:
+    if not ready:
+        st.warning("No saved datasets yet: create one on the **Data** page first.")
+        st.page_link("pages/1_Data.py", label="Go to Data", icon="🗂️")
+        st.stop()
+    wanted = base.data.dataset if base.data.dataset in ready else ready[0]
+    if base.data.dataset and base.data.dataset not in ready:
+        st.warning(f"This config uses the dataset **{base.data.dataset}**, which does not exist yet. "
+                   "Download it on the Data page, or pick another one.")
+    dataset = st.selectbox("Dataset", ready, index=ready.index(wanted), key=f"{key}_dataset")
+    row = table.set_index("name").loc[dataset]
+    st.caption(f"{row['tickers']} stocks, {row['days']} days, {row['start']} → {row['end']} ({row['source']})")
+    data_values = {"source": "dataset", "dataset": dataset}
+elif source == options[1]:
+    data_values = {"source": "synthetic", "synthetic": vars(base.data.synthetic)}
+    st.caption("Synthetic settings from the config file: " + ", ".join(
+        f"{k} = {v}" for k, v in vars(base.data.synthetic).items()))
+else:
+    data_values = {"source": "csv", "csv_path": setting(base.data, DataConfig, "csv_path", "CSV path")}
+    if not data_values["csv_path"] or not Path(data_values["csv_path"]).exists():
+        st.warning("That CSV file does not exist. Tip: upload it on the **Data** page instead; it then "
+                   "becomes a saved dataset.")
+        st.stop()
+
+with st.expander("How the days are split into train / validation / test", expanded=False):
+    st.markdown("Models learn on the **train** period, pick their best epoch on the **validation** period, "
+                "and are scored on the **test** period, which they never see during training. Either give "
+                "fractions, or fixed end dates (which override the fractions).")
+    c = st.columns(3)
+    for i, name in enumerate(["lookback", "train_frac", "valid_frac", "train_end", "valid_end", "embargo_days"]):
+        data_values[name] = setting(base.data, DataConfig, name, column=c[i % 3])
+
+# --------------------------------------------------------------- 3. models --
+st.subheader("3 · Models")
+chosen = st.multiselect("Models to train (in this order)", ALL_MODELS, default=list(base.models),
+                        key=f"{key}_models", help="Each model runs in its own process, one after another.")
+st.dataframe(pd.DataFrame({"model": chosen, "what it is": [DESCRIPTIONS.get(m, "") for m in chosen]}),
+             hide_index=True, width="stretch")
+with st.expander("Model hyper-parameters (YAML)"):
+    st.caption("Sizes of the networks, dropout, etc. Empty `{}` = the defaults in the model's module. "
+               "See the Model Docs page for what each parameter does.")
+    params_text = st.text_area(
+        "hyper-parameters", yaml.safe_dump({m: base.models.get(m, {}) for m in chosen}, sort_keys=False,
+                                           default_flow_style=None),
+        height=200, key=f"{key}_params_{'_'.join(chosen)}", label_visibility="collapsed")
+try:
+    params = yaml.safe_load(params_text) or {}
+except yaml.YAMLError as error:
+    st.error(f"The hyper-parameters are not valid YAML: {error}")
+    st.stop()
+
+# -------------------------------------------------------------- 4. settings --
+st.subheader("4 · Training settings")
+st.caption("These apply to the neural networks. LightGBM and the baselines ignore most of them.")
+c = st.columns(4)
+train_values = {spec.name: setting(base.train, TrainConfig, spec.name, column=c[i % 4])
+                for i, spec in enumerate(fields(TrainConfig))}
+with st.expander("Backtest settings (how scores become the portfolios on the Results page)"):
+    c = st.columns(3)
+    backtest_values = {spec.name: setting(base.backtest, BacktestConfig, spec.name, column=c[i % 3])
+                       for i, spec in enumerate(fields(BacktestConfig))}
+
+# ----------------------------------------------------------------- 5. start --
+st.subheader("5 · Start")
+name = st.text_input("Experiment name", base.name, key=f"{key}_name",
+                     help="Results go to runs/<name>_<date>_<time>/")
+raw = {"name": name, "data": data_values, "train": train_values, "backtest": backtest_values,
+       "models": {m: params.get(m) or {} for m in chosen}}
+try:
+    cfg = config_from_dict(raw)
+except (ValueError, TypeError) as error:
+    st.error(f"Invalid settings: {error}")
+    st.stop()
+
+with st.expander("The complete config (what will be run)"):
+    st.code(config_to_yaml(cfg), language="yaml")
+    save_as = st.text_input("Save as config file", f"configs/{name}.yaml")
+    if st.button("Save config"):
+        Path(save_as).write_text(f"# {name}: saved from the dashboard on {datetime.now():%Y-%m-%d %H:%M}\n"
+                                 + config_to_yaml(cfg))
+        st.success(f"Saved. Run it from a terminal with `python -m stockml.run --config {save_as}`")
+
+if st.button("▶ Start training", type="primary", disabled=not chosen):
+    exp_dir = RUNS_DIR / f"{name}_{datetime.now():%Y%m%d_%H%M%S}"
+    exp_dir.mkdir(parents=True)
+    (exp_dir / "config.yaml").write_text(config_to_yaml(cfg))
+    jobs.launch(["-m", "stockml.run", "--config", str(exp_dir / "config.yaml"), "--exp-dir", str(exp_dir)],
+                exp_dir / "run.log")
+    st.session_state["experiment"] = exp_dir.name
+    st.switch_page("pages/3_Monitor.py")
+
+with st.expander("All settings explained"):
+    st.dataframe(pd.DataFrame(describe()).astype(str), hide_index=True, width="stretch")

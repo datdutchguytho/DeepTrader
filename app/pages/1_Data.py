@@ -1,97 +1,264 @@
-"""Explore the price data the models were trained on."""
+"""Step 1: get price data. Download it, upload a CSV, or generate a synthetic market; then explore it.
+
+Datasets are saved under data/datasets/<name>/ and picked by name on the Train page,
+so the slow part (downloading) happens once, not at every training run.
+"""
+
+import json
+import time
+from dataclasses import fields
+from datetime import date
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from stockml.dashboard import charts, loaders
-from stockml.dashboard.ui import frame, page_setup, pick_experiment, show
+from stockml import jobs
+from stockml.config import SyntheticConfig
+from stockml.dashboard import charts
+from stockml.dashboard.ui import page_setup, show
+from stockml.data import datasets
 from stockml.data import features as feat
+from stockml.data.universe import UNIVERSES
 
-page_setup("Data", "🗂️")
-exp_dir = pick_experiment()
-if exp_dir is None:
-    st.stop()
+page_setup("Data", "🗂️", "Step 1 of 3: create a dataset once, then train on it as often as you like.")
 
-prices = frame(exp_dir / "prices.parquet")
-info = loaders.read_json(exp_dir / "data.json", {})
-wide = feat.to_wide(prices)
-close = wide["close"]
-returns = close.pct_change(fill_method=None)
-tickers = list(close.columns)
+# Downloads made with earlier versions (data/cache/) become datasets automatically.
+datasets.import_old_downloads()
 
-# ---------------------------------------------------------------- single stock --
-st.subheader("One stock")
-ticker = st.selectbox("Stock", tickers)
-show(charts.candlestick(prices, ticker))
+tab_list, tab_download, tab_upload, tab_synthetic, tab_explore = st.tabs(
+    ["📋 Your datasets", "⬇️ Download from Yahoo", "📤 Upload CSV", "🧪 Generate synthetic", "🔍 Explore a dataset"]
+)
 
-left, right = st.columns(2)
-with left:
-    show(charts.return_histogram(returns[ticker], f"{ticker}: daily returns"))
-with right:
-    vol = returns.rolling(60).std() * np.sqrt(252)
-    market_vol = returns.mean(axis=1).rolling(60).std() * np.sqrt(252)
-    show(charts.lines({ticker: vol[ticker], "market": market_vol},
-                      "Rolling 60-day volatility (annualised)", "volatility", percent=True))
 
-# --------------------------------------------------------------- many stocks --
-st.subheader("All stocks")
-chosen = st.multiselect("Compare", tickers, default=tickers[:5], max_selections=8)
-if chosen:
-    show(charts.normalised_prices(close, chosen))
+# ------------------------------------------------------------------ the list --
+@st.fragment(run_every=2)
+def dataset_list() -> None:
+    table = datasets.list_datasets()
+    if table.empty:
+        st.info("No datasets yet. Download real prices, upload a CSV or generate a synthetic market "
+                "using the tabs above.")
+        return
+    st.dataframe(table.astype(object).where(table.notna(), ""), hide_index=True, width="stretch")
+    for name in table[table["status"] == "downloading"]["name"]:
+        show_download_progress(name)
+    for name in table[~table["status"].isin(["ready", "downloading"])]["name"]:
+        folder = datasets.dataset_dir(name)
+        with st.expander(f"❌ {name}: download failed — log"):
+            st.code(jobs.tail(folder / "download.log", 15) or "(no log)", language=None)
+            st.caption("No data usually means no internet connection, a typo in a ticker, or Yahoo "
+                       "temporarily blocking requests (try again in a few minutes).")
+            if st.button("Delete", key=f"delete_{name}"):
+                datasets.delete_dataset(name)
+                st.rerun()
 
-order = st.radio("Order stocks in heatmaps", ["clustered", "alphabetical"], horizontal=True)
-corr = returns.corr()
-if order == "clustered":
-    from scipy.cluster.hierarchy import leaves_list, linkage
-    leaves = leaves_list(linkage(np.nan_to_num(corr.values), "average"))
-    corr = corr.iloc[leaves, leaves]
-show(charts.correlation_heatmap(corr, "Same-day correlation of daily returns (co-movement, NOT predictive)"))
 
-# Lead-lag: does stock A's return yesterday correlate with stock B's return today?
-# Remove the market first so the matrix is not dominated by the common factor.
-excess = returns.sub(returns.mean(axis=1), axis=0)
-yesterday = excess.shift(1)
-lead_lag = pd.DataFrame(
-    {follower: yesterday.corrwith(excess[follower]) for follower in corr.index}, index=corr.index
-).loc[corr.index, corr.index]
-values = lead_lag.to_numpy(copy=True)
-np.fill_diagonal(values, np.nan)  # a stock "leading itself" is just autocorrelation
-lead_lag = pd.DataFrame(values, index=lead_lag.index, columns=lead_lag.columns)
-show(charts.correlation_heatmap(
-    lead_lag, "Lead-lag: corr(row stock's excess return yesterday, column stock's excess return today)",
-    x_title="follower (today)", y_title="leader (yesterday)",
-))
-st.caption("This is the predictable cross-stock structure that the attention models try to learn. "
-           "In real markets these values are tiny (|corr| < 0.05) and unstable; in the synthetic market "
-           "the planted leaders show up as bright rows.")
+def show_download_progress(name: str) -> None:
+    folder = datasets.dataset_dir(name)
+    progress = datasets._read_json(folder / "progress.json")
+    job = datasets._read_json(folder / "job.json")
+    alive = jobs.is_alive(job.get("pid"))
+    done, total = progress.get("done", 0), max(progress.get("total", 1), 1)
+    st.progress(done / total, text=f"Downloading **{name}**: {done}/{total} tickers"
+                + ("" if alive else " — the download process stopped; see the log below"))
+    st.code(jobs.tail(folder / "download.log", 12) or "starting ...", language=None)
 
-left, right = st.columns(2)
-with left:
-    lags = range(1, 11)
-    acf = pd.Series({f"lag {k}": excess.apply(lambda s: s.autocorr(k)).mean() for k in lags})
-    show(charts.bar(acf, "Average autocorrelation of excess returns (negative lag 1 = reversal)",
-                    y_title="autocorrelation", signed=True))
-with right:
-    label = returns.shift(-1)
-    table = {}
-    for name, values in feat.stock_features(wide).items():
-        daily = [values.loc[d].corr(label.loc[d], method="spearman") for d in values.index[::5]]
-        table[name] = np.nanmean(daily)
-    show(charts.bar(pd.Series(table).sort_values(), "Each feature on its own: average daily rank IC "
-                    "with next-day return", x_title="rank IC", horizontal=True, signed=True))
 
-availability = close.notna().astype(int).resample("ME").mean()
-show(charts.go.Figure(charts.go.Heatmap(
-    z=availability.T.values, x=availability.index, y=availability.columns,
-    colorscale=[[0, "#efefef"], [1, charts.SERIES[0]]], showscale=False,
-    hovertemplate="%{y} %{x|%b %Y}: %{z:.0%} of days<extra></extra>",
-)).update_layout(title="Data availability per month (grey = missing)", height=max(300, 14 * len(tickers))))
+with tab_list:
+    st.markdown("A **dataset** is a table of daily prices (open, high, low, close, volume) for a set of "
+                "stocks. Pick one on the **Train** page.")
+    dataset_list()
+    names = datasets.list_datasets()["name"].tolist() if datasets.DATASETS_DIR.exists() else []
+    if names:
+        with st.expander("Delete a dataset"):
+            doomed = st.selectbox("Dataset to delete", names, key="delete_choice")
+            if st.button("Delete permanently", key="delete_any"):
+                datasets.delete_dataset(doomed)
+                st.rerun()
 
-with st.expander("Features the models receive"):
-    st.table(pd.DataFrame({"description": {**feat.STOCK_FEATURES, **feat.MARKET_FEATURES}}))
-    st.caption("Stock features are standardised across stocks every day. Market features are "
-               "standardised with training-period statistics.")
-if info.get("metadata", {}).get("leaders"):
-    with st.expander("Ground truth of the synthetic market"):
-        st.json(info["metadata"])
+
+# -------------------------------------------------------------- download --
+with tab_download:
+    st.markdown("Daily prices from **Yahoo Finance** (free, via the `yfinance` package), adjusted for "
+                "splits and dividends. 50 stocks over 15 years take about a minute. "
+                "Note: today's index members are used for the whole history, which flatters returns a "
+                "little (survivorship bias, see `docs/data.md`).")
+    with st.form("download"):
+        preset = st.selectbox("Stocks", [*UNIVERSES, "my own list"],
+                              format_func=lambda u: {"us_large_cap_50": "50 large US stocks (us_large_cap_50)",
+                                                     "dow_30": "Dow Jones 30 (dow_30)",
+                                                     "us_sector_etfs": "11 US sector ETFs (us_sector_etfs)"}
+                              .get(u, u))
+        own = st.text_input("My own list (used when 'my own list' is chosen above)",
+                            placeholder="AAPL MSFT NVDA AMZN GOOGL META")
+        c1, c2, c3 = st.columns(3)
+        start = c1.date_input("From", date(2010, 1, 1), min_value=date(1990, 1, 1))
+        end = c2.date_input("Until", date.today())
+        name = c3.text_input("Dataset name", preset if preset != "my own list" else "my_stocks")
+        submitted = st.form_submit_button("Download", type="primary")
+    if submitted:
+        tickers = own.replace(",", " ").upper().split() if preset == "my own list" else list(UNIVERSES[preset])
+        try:
+            folder = datasets.dataset_dir(name)
+        except ValueError as error:
+            st.error(str(error))
+            st.stop()
+        if not tickers:
+            st.error("Enter at least one ticker.")
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0,
+                                                              "total": len(tickers)}))
+            pid = jobs.launch(["-m", "stockml.data.datasets", "download", "--name", name,
+                               "--start", str(start), "--end", str(end), "--tickers", *tickers],
+                              folder / "download.log")
+            (folder / "job.json").write_text(json.dumps({"pid": pid}))
+            st.success(f"Download of **{name}** started in the background. Progress is shown on the "
+                       "**Your datasets** tab (you can leave this page).")
+            time.sleep(1)
+    st.caption("From a terminal: `python -m stockml.data.datasets download --name us_large_cap_50 "
+               "--universe us_large_cap_50 --start 2010-01-01`")
+
+
+# ---------------------------------------------------------------- upload --
+with tab_upload:
+    st.markdown("A CSV with one row per stock per day and the columns "
+                "`date, ticker, open, high, low, close, volume` (prices adjusted for splits and dividends).")
+    with st.form("upload"):
+        upload = st.file_uploader("CSV file", type=["csv"])
+        name = st.text_input("Dataset name", "my_csv")
+        submitted = st.form_submit_button("Save as dataset", type="primary")
+    if submitted and upload is not None:
+        try:
+            frame = pd.read_csv(upload)
+            folder = datasets.save_dataset(name, frame, "csv", {"file": upload.name})
+            st.success(f"Saved **{name}**: {frame['ticker'].nunique()} tickers.")
+        except Exception as error:  # show the reason (e.g. missing columns) instead of a traceback
+            st.error(f"Could not read that file: {error}")
+
+
+# ------------------------------------------------------------- synthetic --
+with tab_synthetic:
+    st.markdown("A fake market where some **leader** stocks move the rest of their sector one day later, "
+                "plus a small short-term reversal. Because the true pattern is known, you can check "
+                "whether a model finds it (the Model Insights page compares its attention with the "
+                "truth).")
+    with st.form("synthetic"):
+        defaults = SyntheticConfig()
+        values = {}
+        columns = st.columns(4)
+        for i, spec in enumerate(fields(SyntheticConfig)):
+            default = getattr(defaults, spec.name)
+            widget = columns[i % 4]
+            label, help_text = spec.name.replace("_", " "), spec.metadata["help"]
+            if isinstance(default, float):
+                values[spec.name] = widget.number_input(label, value=default, step=0.05, help=help_text)
+            else:
+                values[spec.name] = widget.number_input(label, value=default, step=1, help=help_text)
+        name = st.text_input("Dataset name", "synthetic_lead_0.4")
+        submitted = st.form_submit_button("Generate", type="primary")
+    if submitted:
+        try:
+            with st.spinner("Generating ..."):
+                datasets.generate_synthetic(name, SyntheticConfig(**values))
+            st.success(f"Saved **{name}**.")
+        except ValueError as error:
+            st.error(str(error))
+
+
+# --------------------------------------------------------------- explore --
+@st.cache_data(show_spinner="Loading dataset ...")
+def load(name: str, created: str):  # ``created`` busts the cache when a dataset is replaced
+    return datasets.load_dataset(name)
+
+
+with tab_explore:
+    table = datasets.list_datasets()
+    ready = table[table["status"] == "ready"] if not table.empty else table
+    if ready.empty:
+        st.info("Create a dataset first.")
+    else:
+        name = st.selectbox("Dataset", ready["name"].tolist(), key="explore_dataset")
+        prices, truth = load(name, str(ready.set_index("name").loc[name, "created"]))
+        wide = feat.to_wide(prices)
+        close = wide["close"]
+        returns = close.pct_change(fill_method=None)
+        tickers = list(close.columns)
+
+        cols = st.columns(4)
+        cols[0].metric("Stocks", len(tickers))
+        cols[1].metric("Trading days", len(close))
+        cols[2].metric("From", str(close.index.min().date()))
+        cols[3].metric("Until", str(close.index.max().date()))
+
+        st.subheader("One stock")
+        ticker = st.selectbox("Stock", tickers)
+        show(charts.candlestick(prices, ticker))
+        left, right = st.columns(2)
+        with left:
+            show(charts.return_histogram(returns[ticker], f"{ticker}: daily returns"))
+        with right:
+            vol = returns.rolling(60).std() * np.sqrt(252)
+            market_vol = returns.mean(axis=1).rolling(60).std() * np.sqrt(252)
+            show(charts.lines({ticker: vol[ticker], "market": market_vol},
+                              "Rolling 60-day volatility (annualised)", "volatility", percent=True))
+
+        st.subheader("All stocks")
+        chosen = st.multiselect("Compare", tickers, default=tickers[:5], max_selections=8)
+        if chosen:
+            show(charts.normalised_prices(close, chosen))
+
+        order = st.radio("Order stocks in heatmaps", ["clustered", "alphabetical"], horizontal=True)
+        corr = returns.corr()
+        if order == "clustered":
+            from scipy.cluster.hierarchy import leaves_list, linkage
+            leaves = leaves_list(linkage(np.nan_to_num(corr.values), "average"))
+            corr = corr.iloc[leaves, leaves]
+        show(charts.correlation_heatmap(corr, "Same-day correlation of daily returns (co-movement, NOT predictive)"))
+
+        # Lead-lag: does stock A's return yesterday correlate with stock B's return today?
+        # Remove the market first so the matrix is not dominated by the common factor.
+        excess = returns.sub(returns.mean(axis=1), axis=0)
+        yesterday = excess.shift(1)
+        lead_lag = pd.DataFrame(
+            {follower: yesterday.corrwith(excess[follower]) for follower in corr.index}, index=corr.index
+        ).loc[corr.index, corr.index]
+        values = lead_lag.to_numpy(copy=True)
+        np.fill_diagonal(values, np.nan)  # a stock "leading itself" is just autocorrelation
+        lead_lag = pd.DataFrame(values, index=lead_lag.index, columns=lead_lag.columns)
+        show(charts.correlation_heatmap(
+            lead_lag, "Lead-lag: corr(row stock's excess return yesterday, column stock's excess return today)",
+            x_title="follower (today)", y_title="leader (yesterday)",
+        ))
+        st.caption("This is the predictable cross-stock structure that the attention models try to learn. "
+                   "In real markets these values are tiny (|corr| < 0.05) and unstable; in the synthetic "
+                   "market the planted leaders show up as bright rows.")
+
+        left, right = st.columns(2)
+        with left:
+            acf = pd.Series({f"lag {k}": excess.apply(lambda s: s.autocorr(k)).mean() for k in range(1, 11)})
+            show(charts.bar(acf, "Average autocorrelation of excess returns (negative lag 1 = reversal)",
+                            y_title="autocorrelation", signed=True))
+        with right:
+            label = returns.shift(-1)
+            table_ic = {}
+            for feature, values in feat.stock_features(wide).items():
+                daily = [values.loc[d].corr(label.loc[d], method="spearman") for d in values.index[::5]]
+                table_ic[feature] = np.nanmean(daily)
+            show(charts.bar(pd.Series(table_ic).sort_values(), "Each feature on its own: average daily rank IC "
+                            "with next-day return", x_title="rank IC", horizontal=True, signed=True))
+
+        availability = close.notna().astype(int).resample("ME").mean()
+        show(charts.go.Figure(charts.go.Heatmap(
+            z=availability.T.values, x=availability.index, y=availability.columns,
+            colorscale=[[0, "#efefef"], [1, charts.SERIES[0]]], showscale=False,
+            hovertemplate="%{y} %{x|%b %Y}: %{z:.0%} of days<extra></extra>",
+        )).update_layout(title="Data availability per month (grey = missing)", height=max(300, 14 * len(tickers))))
+
+        with st.expander("Features the models receive"):
+            st.table(pd.DataFrame({"description": {**feat.STOCK_FEATURES, **feat.MARKET_FEATURES}}))
+            st.caption("Stock features are standardised across stocks every day. Market features are "
+                       "standardised with training-period statistics.")
+        if truth:
+            with st.expander("Ground truth of the synthetic market"):
+                st.json(truth)

@@ -22,7 +22,7 @@ find *nothing* beyond the reversal effect: that is a good test for leakage bugs.
 | Source | Cost | Coverage | Bias-free? | How to use here |
 |---|---|---|---|---|
 | **Yahoo Finance** via `yfinance` | free | global daily OHLCV, adjusted | ❌ survivorship (only today's tickers) | `configs/us_stocks.yaml` |
-| **Stooq** | free | daily bars, many markets, bulk downloads | ❌ | export to CSV → `source: csv` |
+| **Stooq** | free | daily bars, many markets, bulk downloads | ❌ | export to CSV → upload it on the Data page |
 | **Qlib China A-share data** (CSI300/CSI500, Alpha158/Alpha360) | free | 2008–2020 daily | ✅ index membership handled | the dataset MASTER, HIST and Qlib's benchmark use. Best for comparing with published numbers |
 | **Tiingo / Polygon / EODHD / Alpha Vantage** | free tier – paid | US & global, includes delisted tickers on paid plans | ✅ with delisted | CSV → `source: csv` |
 | **CRSP via WRDS** | institutional | full US history incl. delistings | ✅ | the academic standard (Gu, Kelly & Xiu use it) |

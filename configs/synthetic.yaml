@@ -1,5 +1,6 @@
-# Synthetic market with a planted lead-lag effect: the quickest way to check
-# that every model works and that cross-stock attention finds the leaders.
+# SYNTHETIC: a fake market where 4 "leader" stocks move their sector one day later.
+# The quickest check that every model works (about 5 minutes on a laptop CPU), and
+# that cross-stock attention finds the leaders. Generated on the fly: no download.
 # Run:  python -m stockml.run --config configs/synthetic.yaml
 name: synthetic
 

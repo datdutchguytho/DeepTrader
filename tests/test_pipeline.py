@@ -16,7 +16,7 @@ from stockml.training.run_logger import RunLogger
 
 @pytest.fixture(scope="module")
 def data():
-    cfg = DataConfig(synthetic=SyntheticConfig(n_stocks=12, n_days=400, n_sectors=3, n_leaders=3), lookback=10)
+    cfg = DataConfig(source="synthetic", synthetic=SyntheticConfig(n_stocks=12, n_days=400, n_sectors=3, n_leaders=3), lookback=10)
     return build_market_data(cfg)
 
 
@@ -115,3 +115,29 @@ def test_lightgbm_path_does_not_import_torch():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_saved_dataset_round_trip(tmp_path, monkeypatch):
+    from stockml.config import DataConfig, SyntheticConfig
+    from stockml.data import datasets
+    from stockml.data.dataset import build_market_data
+
+    monkeypatch.setattr(datasets, "DATASETS_DIR", tmp_path)
+    datasets.generate_synthetic("tiny", SyntheticConfig(n_stocks=8, n_days=300, n_sectors=2, n_leaders=2))
+    table = datasets.list_datasets()
+    assert table.loc[0, "status"] == "ready" and table.loc[0, "tickers"] == 8
+    data = build_market_data(DataConfig(source="dataset", dataset="tiny", lookback=10))
+    assert data.n_stocks == 8 and data.metadata.get("leaders")
+
+
+def test_every_setting_is_explained():
+    from stockml.config import describe
+    assert all(row["explanation"] for row in describe())
+
+
+def test_shipped_configs_load():
+    from pathlib import Path
+
+    from stockml.config import load_config
+    for path in Path("configs").glob("*.yaml"):
+        load_config(path)

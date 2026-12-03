@@ -3,88 +3,100 @@
 Everything that changes the outcome of an experiment lives in one YAML file
 (see ``configs/``). This module turns that YAML into typed dataclasses so the
 rest of the code can write ``cfg.train.lr`` instead of ``cfg["train"]["lr"]``.
+
+Every setting carries a one-line explanation (``opt(default, "help")``). The
+dashboard's Train page shows these explanations next to each input, and
+``python -m stockml.config`` prints them all.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields
 import json
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 
+def opt(default: Any, help: str, choices: list | None = None):
+    """A dataclass field with an explanation (and optional allowed values)."""
+    metadata = {"help": help, "choices": choices}
+    if isinstance(default, (list, dict)):
+        return field(default_factory=lambda: type(default)(default), metadata=metadata)
+    return field(default=default, metadata=metadata)
+
+
 @dataclass
 class SyntheticConfig:
-    """Settings for the built-in synthetic market (see ``data/synthetic.py``)."""
+    """The built-in synthetic market (``data/synthetic.py``)."""
 
-    n_stocks: int = 40
-    n_days: int = 1500
-    n_sectors: int = 4
-    n_leaders: int = 4
-    lead_strength: float = 0.4
-    reversal_strength: float = 0.05
-    seed: int = 0
+    n_stocks: int = opt(40, "number of stocks")
+    n_days: int = opt(1500, "number of trading days (~252 per year)")
+    n_sectors: int = opt(4, "stocks are split into this many sectors")
+    n_leaders: int = opt(4, "sectors that get a 'leader' stock (one per sector)")
+    lead_strength: float = opt(0.4, "how strongly followers copy their leader's move one day later "
+                                    "(0 = no lead-lag; at 0.25 the models stop finding it)")
+    reversal_strength: float = opt(0.05, "how much of yesterday's own move each stock gives back")
+    seed: int = opt(0, "random seed: same seed = same market")
 
 
 @dataclass
 class DataConfig:
-    # Where the prices come from: "synthetic", "yahoo" or "csv".
-    source: str = "synthetic"
-    # Named list of tickers from ``data/universe.py`` (used when ``tickers`` is empty).
-    universe: str = "us_large_cap_50"
-    tickers: list[str] = field(default_factory=list)
-    start: str = "2010-01-01"
-    end: str | None = None
-    csv_path: str | None = None
-    cache_dir: str = "data/cache"
+    """Which prices to use and how to split them into train / validation / test."""
 
-    # How many past trading days each model sees.
-    lookback: int = 20
-
-    # Chronological split. Dates win over fractions when given.
-    train_frac: float = 0.6
-    valid_frac: float = 0.2
-    train_end: str | None = None
-    valid_end: str | None = None
-    # Days dropped between splits so a label never overlaps the next split.
-    embargo_days: int = 1
-
-    synthetic: SyntheticConfig = field(default_factory=SyntheticConfig)
+    source: str = opt("dataset", "where prices come from: a saved dataset (Data page), a synthetic "
+                                 "market generated on the fly, or a CSV file",
+                      choices=["dataset", "synthetic", "csv"])
+    dataset: str | None = opt(None, "name of a dataset saved on the Data page / with "
+                                    "`python -m stockml.data.datasets` (source: dataset)")
+    csv_path: str | None = opt(None, "path to a CSV with date,ticker,open,high,low,close,volume (source: csv)")
+    lookback: int = opt(20, "how many past trading days each model sees")
+    train_frac: float = opt(0.6, "share of the days used for training (if no dates are given)")
+    valid_frac: float = opt(0.2, "share used for validation / early stopping; the rest is the test period")
+    train_end: str | None = opt(None, "last training date, e.g. 2019-12-31 (overrides the fractions)")
+    valid_end: str | None = opt(None, "last validation date; the test period starts after it")
+    embargo_days: int = opt(1, "days dropped between periods so a label never reaches into the next period")
+    synthetic: SyntheticConfig = field(default_factory=SyntheticConfig,
+                                       metadata={"help": "settings for source: synthetic"})
 
 
 @dataclass
 class TrainConfig:
-    epochs: int = 30
-    batch_size: int = 8          # number of trading days per batch (each day holds all stocks)
-    lr: float = 1e-3
-    weight_decay: float = 1e-5
-    patience: int = 6            # early stopping patience (epochs without improvement)
-    monitor: str = "rank_ic"     # "rank_ic" (higher is better) or "loss" (lower is better)
-    loss: str = "mse"            # "mse" or "ic" (negative daily Pearson correlation)
-    grad_clip: float = 1.0
-    seed: int = 42
-    device: str = "auto"         # "auto", "cpu", "cuda" or "mps"
-    log_every: int = 10          # log a training step every N batches
+    """How the neural networks are trained (LightGBM and baselines ignore most of this)."""
+
+    epochs: int = opt(30, "maximum passes over the training days")
+    batch_size: int = opt(8, "trading days per gradient step (each day contains all stocks)")
+    lr: float = opt(1e-3, "learning rate of the AdamW optimiser (halved when validation stalls)")
+    weight_decay: float = opt(1e-5, "L2 penalty on the weights; larger = simpler models")
+    patience: int = opt(6, "stop after this many epochs without a better validation score")
+    monitor: str = opt("rank_ic", "validation score used for early stopping", choices=["rank_ic", "loss"])
+    loss: str = opt("mse", "training loss: mean squared error, or negative daily correlation",
+                    choices=["mse", "ic"])
+    grad_clip: float = opt(1.0, "clip the gradient norm to this value (stabilises training)")
+    seed: int = opt(42, "random seed for weight initialisation and shuffling")
+    device: str = opt("auto", "hardware: auto picks CUDA, then Apple MPS, then CPU",
+                      choices=["auto", "cpu", "cuda", "mps"])
+    log_every: int = opt(10, "log the training loss and update progress every N batches")
 
 
 @dataclass
 class BacktestConfig:
-    top_frac: float = 0.1        # long the top 10%, short the bottom 10%
-    cost_bps: float = 5.0        # one-way transaction cost in basis points
-    n_quantiles: int = 5
+    """How predictions are turned into the simple portfolios on the Results page."""
+
+    top_frac: float = opt(0.1, "long the top and short the bottom fraction of stocks each day")
+    cost_bps: float = opt(5.0, "transaction cost per trade in basis points (0.01%)")
+    n_quantiles: int = opt(5, "number of score groups in the quantile charts")
 
 
 @dataclass
 class ExperimentConfig:
-    name: str = "experiment"
-    runs_dir: str = "runs"
+    name: str = opt("experiment", "experiment name; results go to runs/<name>_<timestamp>/")
+    runs_dir: str = opt("runs", "folder for all experiment results")
     data: DataConfig = field(default_factory=DataConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
-    # Model name -> hyper-parameters. The order is the order models are run in.
-    models: dict[str, dict[str, Any]] = field(default_factory=dict)
+    models: dict[str, dict[str, Any]] = opt({}, "model name -> hyper-parameters, run in this order")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -100,10 +112,11 @@ def _build(cls, values: dict[str, Any] | None):
 
     kwargs = {}
     for name, value in values.items():
-        default = known[name].default_factory() if callable(known[name].default_factory) else None
-        if default is not None and hasattr(default, "__dataclass_fields__"):
+        spec = known[name]
+        default = spec.default_factory() if callable(spec.default_factory) else spec.default
+        if hasattr(default, "__dataclass_fields__"):
             kwargs[name] = _build(type(default), value)
-        elif isinstance(value, str) and isinstance(known[name].default, float):
+        elif isinstance(value, str) and isinstance(default, float):
             kwargs[name] = float(value)  # YAML reads "1e-5" (no dot) as text
         else:
             kwargs[name] = value
@@ -124,3 +137,36 @@ def config_from_dict(raw: dict[str, Any]) -> ExperimentConfig:
         cfg.models = {name: {} for name in cfg.models}
     cfg.models = {name: (params or {}) for name, params in cfg.models.items()}
     return cfg
+
+
+def config_to_yaml(cfg: ExperimentConfig) -> str:
+    return yaml.safe_dump(cfg.to_dict(), sort_keys=False, default_flow_style=None)
+
+
+def describe(cls=ExperimentConfig, prefix: str = "") -> list[dict[str, Any]]:
+    """Every setting with its default and explanation (used by the dashboard and the CLI)."""
+    rows = []
+    for spec in fields(cls):
+        default = spec.default_factory() if callable(spec.default_factory) else spec.default
+        if hasattr(default, "__dataclass_fields__"):
+            rows += describe(type(default), f"{prefix}{spec.name}.")
+        else:
+            rows.append({"setting": prefix + spec.name, "default": default,
+                         "explanation": spec.metadata.get("help", ""),
+                         "choices": spec.metadata.get("choices")})
+    return rows
+
+
+def read_header(path: str | Path) -> str:
+    """The comment block at the top of a YAML config, as plain text."""
+    lines = []
+    for line in Path(path).read_text().splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line.lstrip("# ").rstrip())
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    for row in describe():
+        print(f"{row['setting']:32s} {str(row['default']):12s} {row['explanation']}")

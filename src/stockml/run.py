@@ -13,12 +13,17 @@ Why one process per model?
     imports PyTorch.
   * A model that crashes (or runs out of memory) cannot take the other models down.
   * Every model starts from a clean state (threads, random seeds, GPU memory).
-The data is rebuilt in each worker; with cached prices that takes a few seconds.
+The data is rebuilt in each worker; from a saved dataset that takes a few seconds.
+
+Progress is written to ``<experiment>/experiment.json`` (stage, current model, PIDs)
+and to each model's ``status.json``; the dashboard's Monitor page reads both.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -38,7 +43,7 @@ from stockml.training.run_logger import RunLogger
 
 def save_experiment_info(exp_dir: Path, cfg: ExperimentConfig, data: MarketData) -> None:
     """Data shared by all models: config, split dates, prices (for the Data page)."""
-    info = RunLogger(exp_dir)
+    info = RunLogger(exp_dir, fresh_logs=False)
     info.save_json("config.json", cfg.to_dict())
     info.save_json("data.json", {
         "tickers": data.tickers,
@@ -50,8 +55,6 @@ def save_experiment_info(exp_dir: Path, cfg: ExperimentConfig, data: MarketData)
         "metadata": data.metadata,
     })
     info.save_frame("prices.parquet", data.prices)
-    (exp_dir / "epochs.jsonl").unlink(missing_ok=True)
-    (exp_dir / "steps.jsonl").unlink(missing_ok=True)
 
 
 def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, exp_dir: Path) -> None:
@@ -93,14 +96,32 @@ def run_model(name: str, params: dict, cfg: ExperimentConfig, data: MarketData, 
 def worker(exp_dir: Path, name: str) -> None:
     """Entry point of a model's process: rebuild the data and run that one model."""
     cfg = load_config(exp_dir / "config.json")
+    RunLogger(exp_dir / name).status("loading data", progress=0.0)
     data = build_market_data(cfg.data)
     run_model(name, cfg.models.get(name, {}), cfg, data, exp_dir)
 
 
-def launch_worker(exp_dir: Path, name: str) -> None:
+class ExperimentStatus:
+    """Writes ``experiment.json``: what the whole experiment is doing right now."""
+
+    def __init__(self, exp_dir: Path, models: list[str]):
+        self.logger = RunLogger(exp_dir, fresh_logs=False)
+        self.state = {"stage": "starting", "models": models, "current": None, "done": 0,
+                      "total": len(models), "pid": os.getpid(), "worker_pid": None,
+                      "started": time.time()}
+        self.update()
+
+    def update(self, **changes) -> None:
+        self.state.update(changes, updated=time.time())
+        self.logger.save_json("experiment.json", self.state)
+
+
+def launch_worker(exp_dir: Path, name: str, status: ExperimentStatus) -> None:
     """Run one model in a fresh Python process and wait for it."""
     command = [sys.executable, "-m", "stockml.run", "--worker", str(exp_dir), name]
-    code = subprocess.run(command).returncode
+    process = subprocess.Popen(command)
+    status.update(current=name, worker_pid=process.pid, stage="training")
+    code = process.wait()
     if code != 0:
         # The process died without reporting (e.g. a native crash or out of memory).
         status = exp_dir / name / "status.json"
@@ -116,6 +137,7 @@ def main() -> None:
     parser.add_argument("--name", help="experiment name (default: from config)")
     parser.add_argument("--epochs", type=int, help="override train.epochs")
     parser.add_argument("--device", help="override train.device (cpu, cuda, mps)")
+    parser.add_argument("--exp-dir", help="results folder (default: runs/<name>_<timestamp>)")
     parser.add_argument("--worker", nargs=2, metavar=("EXP_DIR", "MODEL"), help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -133,18 +155,38 @@ def main() -> None:
     if args.models:
         cfg.models = {m: cfg.models.get(m, {}) for m in args.models}
 
-    exp_dir = Path(cfg.runs_dir) / f"{cfg.name}_{datetime.now():%Y%m%d_%H%M%S}"
-    print(f"Loading data ({cfg.data.source}) ...")
-    data = build_market_data(cfg.data)
+    exp_dir = Path(args.exp_dir or Path(cfg.runs_dir) / f"{cfg.name}_{datetime.now():%Y%m%d_%H%M%S}")
+    status = ExperimentStatus(exp_dir, list(cfg.models))
+
+    def on_stop(signum, frame):  # "Stop" button on the Monitor page, or Ctrl+C
+        status.update(stage="stopped")
+        print("Stopped.", flush=True)
+        sys.exit(1)
+
+    signal.signal(signal.SIGTERM, on_stop)
+    signal.signal(signal.SIGINT, on_stop)
+
+    print(f"Loading data ({cfg.data.source}{': ' + cfg.data.dataset if cfg.data.dataset else ''}) "
+          "and computing features ...", flush=True)
+    status.update(stage="loading data")
+    try:
+        data = build_market_data(cfg.data)
+    except Exception as error:
+        status.update(stage="failed", error=f"{type(error).__name__}: {error}")
+        print(f"FAILED to load data: {type(error).__name__}: {error}", flush=True)
+        sys.exit(1)
     print(f"  {data.n_stocks} stocks, {len(data.dates)} days, "
-          + ", ".join(f"{k}: {len(v)} days" for k, v in data.splits.items()))
+          + ", ".join(f"{k}: {len(v)} days" for k, v in data.splits.items()), flush=True)
     save_experiment_info(exp_dir, cfg, data)
     del data
 
-    print(f"Running {len(cfg.models)} models -> {exp_dir}")
-    for name in cfg.models:
-        launch_worker(exp_dir, name)
-    print("Done. Dashboard: streamlit run app/Home.py")
+    print(f"Running {len(cfg.models)} models -> {exp_dir}", flush=True)
+    for done, name in enumerate(cfg.models):
+        status.update(done=done)
+        print(f"[{done + 1}/{len(cfg.models)}] {name} ...", flush=True)
+        launch_worker(exp_dir, name, status)
+    status.update(stage="done", done=len(cfg.models), current=None, worker_pid=None)
+    print("Done. Results: streamlit run app/Home.py", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Shared Streamlit pieces: the experiment picker in the sidebar and cached loaders."""
+"""Shared Streamlit pieces: page setup, the experiment picker, status tables, cached loaders."""
 
 from __future__ import annotations
 
@@ -11,40 +11,68 @@ from stockml.dashboard import loaders
 
 RUNS_DIR = Path("runs")
 
+STAGE_ICONS = {"queued": "⏳", "loading data": "📥", "training": "🏋️", "done": "✅",
+               "stopped": "⏹️", "failed": "❌", "crashed": "💥", "starting": "⏳"}
 
-def page_setup(title: str, icon: str = "📈") -> None:
+
+def page_setup(title: str, icon: str = "📈", caption: str | None = None) -> None:
     st.set_page_config(page_title=f"{title} · DeepTrader", page_icon=icon, layout="wide")
-    st.title(title)
+    st.title(f"{icon} {title}")
+    if caption:
+        st.caption(caption)
 
 
-def pick_experiment() -> Path | None:
-    """Sidebar selector shared by all pages (the choice is kept when switching pages)."""
+def pick_experiment(sidebar: bool = True) -> Path | None:
+    """Experiment selector, shared by all pages (the choice is kept when switching pages).
+
+    Defaults to the experiment chosen most recently, e.g. the one just started on the
+    Train page; otherwise to the newest one.
+    """
     experiments = loaders.list_experiments(RUNS_DIR)
-    st.sidebar.header("Experiment")
+    where = st.sidebar if sidebar else st
     if not experiments:
-        st.info("No experiments yet. Run one from a terminal:\n\n"
-                "`python -m stockml.run --config configs/synthetic.yaml`\n\n"
-                "or start one on the **Training** page.")
+        st.info("No experiments yet. Create a dataset on the **Data** page, then start training on the "
+                "**Train** page.")
         return None
     names = [p.name for p in experiments]
     current = st.session_state.get("experiment")
     index = names.index(current) if current in names else 0
-    choice = st.sidebar.selectbox("Results folder", names, index=index)
+    choice = where.selectbox("Experiment", names, index=index, help="Newest first. Folders in runs/.")
     st.session_state["experiment"] = choice
     return RUNS_DIR / choice
 
 
-def pick_models(exp_dir: Path, label: str = "Models", finished_only: bool = True,
-                key: str = "models", default_max: int = 12) -> list[str]:
+def pick_models(exp_dir: Path, label: str = "Models", key: str = "models") -> list[str]:
+    """Sidebar multiselect over the finished models of an experiment."""
     status = loaders.run_status(exp_dir)
     if status.empty:
         return []
-    available = status[status["state"] == "done"]["model"].tolist() if finished_only else status["model"].tolist()
-    default = st.session_state.get(key) or available[:default_max]
-    default = [m for m in default if m in available]
+    available = status[status["state"] == "done"]["model"].tolist()
+    default = [m for m in (st.session_state.get(key) or available) if m in available] or available
     chosen = st.sidebar.multiselect(label, available, default=default, key=f"{key}_widget")
     st.session_state[key] = chosen
     return chosen
+
+
+def status_table(status: pd.DataFrame) -> None:
+    """The per-model progress table used on Home and Monitor (empty cells = not applicable yet)."""
+    table = status.copy()
+    formats = {"train loss": "{:.4f}", "valid rank IC": "{:+.4f}", "best valid rank IC": "{:+.4f}",
+               "elapsed_s": "{:.0f} s", "left_s": "≤ {:.0f} s"}
+    for column, fmt in formats.items():
+        table[column] = table[column].map(lambda v: "" if pd.isna(v) else fmt.format(v))
+    table["progress"] = table["progress"] * 100
+    if not table["error"].any():
+        table = table.drop(columns="error")
+    st.dataframe(
+        table.rename(columns={"elapsed_s": "time used", "left_s": "time left"}),
+        hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,  # all rows, no scrolling
+        column_config={
+            "progress": st.column_config.ProgressColumn("progress", min_value=0, max_value=100, format="%.0f%%"),
+            "time left": st.column_config.TextColumn(help="Until the maximum number of epochs; early stopping "
+                                                          "usually ends training sooner."),
+        },
+    )
 
 
 @st.cache_data(show_spinner=False)

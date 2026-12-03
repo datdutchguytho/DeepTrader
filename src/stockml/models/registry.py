@@ -45,6 +45,24 @@ OTHER_PREDICTORS: dict[str, str] = {
 
 ALL_MODELS = [*OTHER_PREDICTORS, *NEURAL_NETS]
 
+# One line per model for the dashboard (details: docs/models/ and the Model Docs page).
+DESCRIPTIONS: dict[str, str] = {
+    "random": "baseline: random scores. Everything should beat this",
+    "historical_mean": "baseline: each stock's average past return",
+    "momentum": "baseline: last 12 months' winners keep winning (skipping the last month)",
+    "reversal": "baseline: yesterday's losers bounce back. The classic daily effect",
+    "lightgbm": "gradient-boosted trees on hand-made features. Strong, fast, no GPU",
+    "lstm": "recurrent network, one stock at a time (Fischer & Krauss 2018)",
+    "gru": "like the LSTM, slightly smaller and faster",
+    "itransformer": "transformer where every stock is a token, so stocks attend to each other (Liu et al. 2024)",
+    "dtml": "attention LSTM per stock + attention across stocks + market context (Yoo et al. 2021)",
+    "master": "market-gated features, attention within and across stocks (Li et al. 2024)",
+    "cross_attention": "this repo's design: one target stock attends to all others' recent history",
+    "cross_attention_off": "same network with the cross-stock attention removed (ablation)",
+    "chronos": "pretrained time-series foundation model, zero-shot (needs the 'pretrained' extra)",
+    "kronos": "pretrained candlestick foundation model, zero-shot (needs the 'pretrained' extra)",
+}
+
 
 def load_class(path: str) -> type:
     """Import "package.module:ClassName" and return the class."""

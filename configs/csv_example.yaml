@@ -1,5 +1,6 @@
-# Your own data: a CSV with columns date,ticker,open,high,low,close,volume
+# YOUR OWN DATA: a CSV with columns date,ticker,open,high,low,close,volume
 # (one row per stock per day, prices adjusted for splits/dividends).
+# Easier: upload the CSV on the Data page; it becomes a dataset you can pick on the Train page.
 name: my_data
 
 data:

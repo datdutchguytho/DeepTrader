@@ -1,16 +1,13 @@
-# 50 large US stocks from Yahoo Finance, 2010 onwards.
-# Download first (cached afterwards):
-#   python -m stockml.data.sources --universe us_large_cap_50 --start 2010-01-01
-# Then run:
-#   python -m stockml.run --config configs/us_stocks.yaml
+# REAL DATA: 50 large US stocks, train 2010-2019, validate 2020-2021, test 2022 onwards.
+# All 12 models with smaller networks (real data is noisy; big networks over-fit).
+# Expect rank IC close to 0 for everything: that is the honest result on daily data.
+# Needs the dataset "us_large_cap_50": Data page -> Download (preset), or
+#   python -m stockml.data.datasets download --name us_large_cap_50 --universe us_large_cap_50 --start 2010-01-01
 name: us_large_cap
 
 data:
-  source: yahoo
-  universe: us_large_cap_50     # or dow_30, us_sector_etfs, or list tickers below
-  tickers: []
-  start: "2010-01-01"
-  end: null
+  source: dataset
+  dataset: us_large_cap_50
   lookback: 20
   # Fixed dates make results comparable across runs.
   train_end: "2019-12-31"

@@ -50,7 +50,7 @@ prices (date, ticker, OHLCV)
 ```
 src/stockml/
   config.py               YAML -> dataclasses
-  data/                   sources (Yahoo, CSV, synthetic), features, MarketData + Dataset
+  data/                   datasets (download/generate/save), sources, features, MarketData + Dataset
   models/                 one module per model + registry.py (name -> class)
   training/               shared trainer + RunLogger (writes live logs for the dashboard)
   evaluation/             metrics (IC, rank IC, ...) and backtests

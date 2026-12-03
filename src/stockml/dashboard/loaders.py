@@ -10,12 +10,28 @@ import pandas as pd
 
 
 def list_experiments(runs_dir: str | Path = "runs") -> list[Path]:
-    """Experiment folders, newest first."""
+    """Experiment folders, newest first (including ones that are still loading data)."""
     root = Path(runs_dir)
     if not root.exists():
         return []
-    return sorted((p for p in root.iterdir() if (p / "config.json").exists()),
-                  key=lambda p: p.stat().st_mtime, reverse=True)
+    markers = ("experiment.json", "config.json", "config.yaml")
+    folders = [p for p in root.iterdir() if p.is_dir() and any((p / m).exists() for m in markers)]
+    return sorted(folders, key=lambda p: p.stat().st_ctime, reverse=True)
+
+
+def experiment_state(exp_dir: Path) -> dict:
+    """What the experiment is doing: stage, models, current model, and whether it still runs.
+
+    ``stage`` is one of: queued, loading data, training, done, stopped, failed, crashed.
+    "crashed" means the process disappeared without saying it finished.
+    """
+    from stockml.jobs import is_alive
+
+    state = read_json(exp_dir / "experiment.json", {}) or {"stage": "queued", "models": []}
+    state["alive"] = is_alive(state.get("pid"))
+    if state["stage"] not in ("done", "stopped", "failed") and not state["alive"] and state.get("pid"):
+        state["stage"] = "crashed"
+    return state
 
 
 def read_json(path: Path, default=None):
@@ -37,19 +53,41 @@ def read_frame(path: Path) -> pd.DataFrame:
 
 
 def model_runs(exp_dir: Path) -> list[str]:
-    """Model names in the order they were run (folders that contain a status file)."""
+    """Model names in run order: the planned list if known, else folders with a status file."""
+    planned = read_json(exp_dir / "experiment.json", {}).get("models")
+    if planned:
+        return list(planned)
     runs = [p for p in exp_dir.iterdir() if p.is_dir() and (p / "status.json").exists()]
     return [p.name for p in sorted(runs, key=lambda p: p.stat().st_ctime)]
 
 
 def run_status(exp_dir: Path) -> pd.DataFrame:
+    """One row per model: state, progress (0-1), epoch, scores, time used and time left."""
     rows = []
+    experiment = experiment_state(exp_dir)
     for model in model_runs(exp_dir):
-        status = read_json(exp_dir / model / "status.json", {})
-        rows.append({"model": model, "state": status.get("state", "?"),
-                     "progress": status.get("progress", 0.0) or 0.0,
-                     "elapsed_s": status.get("elapsed", 0.0), "error": status.get("error", "")})
-    return pd.DataFrame(rows)
+        status = read_json(exp_dir / model / "status.json", {}) or {"state": "waiting"}
+        if not experiment["alive"] and status["state"] in ("training", "loading data", "waiting"):
+            # the experiment ended (stopped, crashed) before this model finished
+            status["state"] = "not run" if status["state"] == "waiting" else experiment["stage"]
+        epoch = f"{status['epoch']}/{status['epochs']}" if status.get("epoch") else ""
+        batch = f"{status['batch']}/{status['batches']}" if status.get("batch") else ""
+        rows.append({
+            "model": model, "state": status.get("state", "?"),
+            "progress": status.get("progress", 0.0) or 0.0,
+            "epoch": epoch, "batch": batch,
+            "train loss": status.get("train_loss"),
+            "valid rank IC": status.get("valid_rank_ic"),
+            "best valid rank IC": status.get("best_valid_rank_ic"),
+            "elapsed_s": status.get("elapsed", 0.0) if status.get("state") != "waiting" else None,
+            "left_s": status.get("seconds_left_max") if status.get("state") == "training" else None,
+            "error": status.get("error", ""),
+        })
+    table = pd.DataFrame(rows)
+    numeric = ["train loss", "valid rank IC", "best valid rank IC", "elapsed_s", "left_s"]
+    if not table.empty:  # None -> NaN, which the dashboard shows as an empty cell
+        table[numeric] = table[numeric].apply(pd.to_numeric, errors="coerce")
+    return table
 
 
 def leaderboard(exp_dir: Path, split: str = "test") -> pd.DataFrame:

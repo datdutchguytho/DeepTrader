@@ -1,0 +1,58 @@
+"""Start, watch and stop background jobs (downloads and experiments) from the dashboard.
+
+A job is a normal command-line run (``python -m stockml.run ...``) started as a
+separate process, so it keeps running when you switch pages or close the browser.
+Its output goes to a log file, unbuffered, so the dashboard can show it live.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+
+def launch(args: list[str], log_path: Path) -> int:
+    """Run ``python <args>`` in the background, writing all output to ``log_path``. Returns the PID."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}  # print() reaches the log immediately
+    with open(log_path, "w") as log:
+        process = subprocess.Popen(
+            [sys.executable, *args], stdout=log, stderr=subprocess.STDOUT, env=env,
+            start_new_session=True,  # its own process group, so "stop" also stops its workers
+        )
+    return process.pid
+
+
+def is_alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)  # signal 0 = "does this process exist?"
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    try:  # a finished child that was never waited for is a "zombie": treat it as dead
+        finished, _ = os.waitpid(pid, os.WNOHANG)
+        return finished == 0
+    except ChildProcessError:
+        return True  # not our child (e.g. started from a terminal) and still running
+
+
+def stop(pid: int | None) -> None:
+    """Stop a job and the worker processes it started."""
+    if not is_alive(pid):
+        return
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        os.kill(pid, signal.SIGTERM)
+
+
+def tail(path: Path, lines: int = 40) -> str:
+    """The last lines of a log file (empty string if it does not exist yet)."""
+    if not path.exists():
+        return ""
+    text = path.read_text(errors="replace").replace("\r", "\n")
+    return "\n".join(text.splitlines()[-lines:])

@@ -81,12 +81,13 @@ class Trainer:
     def fit(self, data: MarketData) -> None:
         loader = DataLoader(DailyDataset(data, "train"), batch_size=self.cfg.batch_size, shuffle=True)
         best_score, best_state, bad_epochs, step = -np.inf, None, 0, 0
+        n_batches, fit_started = len(loader), time.time()
 
         for epoch in range(1, self.cfg.epochs + 1):
             started = time.time()
             self.net.train()
             losses = []
-            for batch in loader:
+            for batch_number, batch in enumerate(loader, start=1):
                 x, market, mask, y = self._batch(batch)
                 loss = self.loss_fn(self.net(x, market, mask), y, mask)
                 self.optimizer.zero_grad()
@@ -99,6 +100,15 @@ class Trainer:
                 if step % self.cfg.log_every == 0:
                     self.logger.log_step({"step": step, "epoch": epoch, "loss": loss.item(),
                                           "grad_norm": grad_norm.item()})
+                    # Progress counts towards the maximum number of epochs; early stopping
+                    # usually ends training sooner, so the time left is an upper bound.
+                    progress = ((epoch - 1) + batch_number / n_batches) / self.cfg.epochs
+                    elapsed = time.time() - fit_started
+                    self.logger.status(
+                        "training", progress=progress, epoch=epoch, epochs=self.cfg.epochs,
+                        batch=batch_number, batches=n_batches, train_loss=float(np.mean(losses)),
+                        seconds_left_max=elapsed / progress * (1 - progress),
+                    )
 
             valid = self.evaluate(data, "valid")
             score = valid["rank_ic"] if self.cfg.monitor == "rank_ic" else -valid["loss"]
@@ -116,9 +126,13 @@ class Trainer:
                 "lr": self.optimizer.param_groups[0]["lr"], "epoch_time": time.time() - started,
                 "best": improved,
             })
-            self.logger.status("training", epoch=epoch, progress=epoch / self.cfg.epochs,
-                               best_valid_rank_ic=best_score if self.cfg.monitor == "rank_ic" else None)
+            self.logger.status(
+                "training", epoch=epoch, epochs=self.cfg.epochs, progress=epoch / self.cfg.epochs,
+                valid_rank_ic=valid["rank_ic"], epochs_without_improvement=bad_epochs,
+                best_valid_rank_ic=best_score if self.cfg.monitor == "rank_ic" else None,
+            )
             if bad_epochs >= self.cfg.patience:
+                self.logger.status("training", progress=1.0, stopped_early_at=epoch)
                 break
 
         if best_state is not None:

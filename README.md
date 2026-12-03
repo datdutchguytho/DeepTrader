@@ -16,25 +16,33 @@ live training curves, backtests and attention maps.
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-
-# 1. a synthetic market with a planted lead-lag effect (no download, ~15 min on a laptop CPU)
-python -m stockml.run --config configs/synthetic.yaml
-
-# 2. open the dashboard (also lets you start runs)
 streamlit run app/Home.py
 ```
 
-Real data (Yahoo Finance, 50 large US stocks since 2010):
+The dashboard is a workflow:
+
+1. **Data**: download prices from Yahoo Finance (e.g. the 50-stock preset since 2010,
+   about a minute), upload your own CSV, or generate a synthetic market with a planted
+   lead-lag effect. Datasets are saved under `data/datasets/` and reused, so the
+   download happens once.
+2. **Train**: start from a config file (each one explains itself), pick a dataset and
+   models, adjust any setting (hover ⓘ for what it does), press **Start**.
+   `quick_test.yaml` checks the installation in under a minute.
+3. **Monitor**: opens automatically. Shows the stage (loading data / training / done),
+   overall progress, a per-model table with epoch, batch, losses, validation rank IC
+   and time left, live curves, the program's log, and a **Stop** button.
+4. **Results** and **Model Insights**: compare the models.
+
+The same from a terminal:
 
 ```bash
-python -m stockml.data.sources --universe us_large_cap_50 --start 2010-01-01
-python -m stockml.run --config configs/us_stocks.yaml
+python -m stockml.data.datasets download --name us_large_cap_50 --universe us_large_cap_50 --start 2010-01-01
+python -m stockml.run --config configs/us_stocks.yaml        # or quick_test.yaml, synthetic.yaml
+python -m stockml.config                                     # every setting, explained
 ```
 
-Your own data: a CSV with `date,ticker,open,high,low,close,volume`, see `configs/csv_example.yaml`.
-
-Useful flags: `--models gru cross_attention` (run a subset), `--epochs 3` (smoke test),
-`--device cuda`.
+Useful flags: `--models gru cross_attention` (run a subset), `--epochs 3`, `--device cuda`.
+Config files are explained in [docs/configs.md](docs/configs.md).
 
 ## Models
 
@@ -54,18 +62,22 @@ the original paper, and the references.
 
 ## Dashboard pages
 
-* **Home**: run status and the test-period leaderboard.
-* **Data**: candles, return distribution vs normal, correlation and *lead–lag* heatmaps,
-  autocorrelation, per-feature IC, data availability.
-* **Training**: start experiments; live loss curves, validation IC per epoch, per-batch
-  loss, gradient norms, learning rate, epoch times, architecture.
+* **Home**: the workflow, all experiments, and the leaderboard of the selected one.
+* **Data**: create datasets (download / upload / synthetic), then explore one: candles,
+  return distribution, correlation and *lead–lag* heatmaps, autocorrelation, per-feature
+  IC, data availability.
+* **Train**: the experiment form, generated from the config with an explanation per setting;
+  save it as a new config file or start it.
+* **Monitor**: live progress per model (updated every few batches), validation rank IC of
+  all networks, per-batch loss, gradient norms, learning rate, epoch times, architecture,
+  log, Stop.
 * **Results**: rank IC with confidence intervals, IC distributions, rolling and cumulative
   IC, quantile returns, validation-vs-test check, cumulative returns, drawdowns, rolling
   Sharpe, turnover, monthly IC heatmap, gross-vs-net, score scatter, IC per stock.
 * **Model Insights**: stock-to-stock attention heatmaps (with the true links on synthetic
   data), "who does stock X look at", attention over time, MASTER's feature gate,
   LightGBM feature importance.
-* **Model Docs**: these documents, inside the app.
+* **Docs**: these documents and a table of every setting.
 
 ![Results page](docs/images/results.png)
 
