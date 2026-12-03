@@ -69,6 +69,11 @@ maximise   αᵀw − risk_aversion × wᵀΣw − cost × |w − w_current| / h
   Sharpe of 3.3 (the naive top/bottom 10% portfolio: 2.0, with 2.4× the turnover);
   weekly rebalancing lost money after costs. Weekly is 5× faster to backtest for a quick look.
 
+**Rebalancing less often** (`rebalance_every`, e.g. 21 ≈ monthly): the weights are then held
+for that many days, but a daily signal fades. The expected returns therefore use the
+*average* IC over the holding period, measured on the validation period (how well today's
+score ranks the returns 1, 2, ... h days later), not the next-day IC.
+
 ## Backtest (`backtest.py`)
 
 * Between rebalances the weights **drift** with prices; costs are charged on the

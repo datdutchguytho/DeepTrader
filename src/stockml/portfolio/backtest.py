@@ -146,7 +146,16 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
 
     valid_signal = signals.blended_signal(exp_dir, cfg.models, "valid", cfg.confidence, cfg.smoothing_halflife)
     ic_valid = signals.rank_ic(valid_signal, signals.labels(exp_dir, cfg.models[0], "valid"))
-    ic_used = float(np.clip(cfg.ic if cfg.ic is not None else ic_valid, 0.0, 0.2))
+    # The weights are held for `rebalance_every` days, but a daily signal fades: use the
+    # average IC over the holding period (measured on the validation period), not day 1's.
+    ic_hold = ic_valid
+    if cfg.rebalance_every > 1 and cfg.ic is None:
+        from stockml.portfolio.advisor import ic_by_horizon, prices_wide
+        decay = ic_by_horizon(exp_dir, cfg.models, cfg.rebalance_every, prices_wide(exp_dir))
+        ic_hold = float(decay.mean())
+        print(f"IC per day over a {cfg.rebalance_every}-day holding period: {ic_hold:+.4f} "
+              f"(day 1: {decay[0]:+.4f}, last day: {decay[-1]:+.4f})", flush=True)
+    ic_used = float(np.clip(cfg.ic if cfg.ic is not None else ic_hold, 0.0, 0.2))
     print(f"Validation rank IC of the blend: {ic_valid:+.4f}; using IC = {ic_used:.4f}"
           + ("  (no evidence of skill: the optimiser will only minimise risk)" if ic_used == 0 else ""), flush=True)
 
@@ -222,7 +231,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     daily.to_parquet(out / "daily.parquet")
     pd.DataFrame(holdings).to_parquet(out / "weights.parquet")
 
-    summary = {"ic_validation": ic_valid, "ic_used": ic_used, "strategies": {}}
+    summary = {"ic_validation": ic_valid, "ic_holding_period": ic_hold, "ic_used": ic_used, "strategies": {}}
     for name in names:
         stats = performance(daily[f"{name}_net"])
         stats["gross_annual_return"] = float(daily[f"{name}_gross"].mean() * TRADING_DAYS)
