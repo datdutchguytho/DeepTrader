@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.3 (2026-12-03)
+
+* **Calibration: did the predictions come true?** Every backtest decision records the Trade
+  Advisor outlook's forecast until the next decision (chance of profit, 5/50/95% outcomes,
+  same risk model, costs included) next to what happened (`calibration.parquet`,
+  `summary["calibration"]`). Strategy Backtest → Results: predicted vs actual share of
+  profitable periods, share inside the 5-95% range and below the 5% worst case, Brier skill,
+  reliability chart and PIT histogram per portfolio, and a warning when the tails are too
+  thin. Documented in docs/portfolio.md.
+
 ## 0.5.2 (2026-12-03)
 
 * **Deflated Sharpe ratio and trial counting** (Strategy Backtest): every backtest logs its

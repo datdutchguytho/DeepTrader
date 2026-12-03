@@ -190,6 +190,28 @@ python -m stockml.portfolio --help        # every setting
 Choose settings on `--split valid`, then run `test` **once**. Each extra test run spends
 some of the test period's credibility (see Evaluation → protocol).
 
+### Did the predictions come true? (calibration)
+
+At every decision the backtest also asks the Trade Advisor's outlook what it expects until
+the next decision: the chance of a profit and the range of outcomes, simulated with the
+advice's own risk model, costs included. When that period is over it notes what happened
+(`calibration.parquet`, one row per decision and portfolio). The Results tab shows:
+
+* **Predicted chance of profit vs profitable periods**, overall and in equal-count groups
+  (the reliability chart): honest forecasts lie on the diagonal.
+* **Inside the 5-95% range** (should be ~90%) and **worse than the 5% worst case** (should be
+  ~5%). Too many outcomes below the worst case means the tails are too thin; the page warns
+  when it is more than 10%.
+* **Where the outcome fell in the forecast** (PIT, the percentile of the outcome among the
+  simulated ones): flat when centre and spread are right; U-shaped when the spread is too
+  narrow; tilted when the expected return is biased.
+* **Brier skill** $1 - \overline{(p-y)^2}/\overline{(\bar y - y)^2}$: above 0 when the chances tell
+  better periods from worse ones than always quoting the overall share $\bar y$.
+
+This checks the numbers the Trade Advisor's outlook shows you. Deterministic advice uses
+normal shocks and usually understates the worst cases; the probabilistic method with a
+distribution model (GARCH) is the fix to try.
+
 ### Deflated Sharpe ratio: counting the tries
 
 Try enough portfolios and one will look good by luck. Every finished backtest writes its

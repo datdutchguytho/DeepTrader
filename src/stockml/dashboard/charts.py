@@ -666,3 +666,49 @@ def fold_ic(folds: pd.DataFrame) -> go.Figure:
     fig = layout(fig, "Rank IC per walk-forward test period", xaxis_title="test period", yaxis_title="rank IC")
     fig.update_layout(barmode="group", bargap=0.2)
     return fig
+
+
+def calibration_reliability(calibration: pd.DataFrame, names: list[str], bins: int = 5) -> go.Figure:
+    """Predicted chance of profit (in equal-count groups) vs how often there was a profit."""
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="perfectly calibrated",
+                             line=dict(color=GREYS[2], width=1, dash="dot"), hoverinfo="skip"))
+    for name in names:
+        part = calibration[calibration["portfolio"] == name]
+        if part.empty:
+            continue
+        # equal-count groups: forecasts cluster near 50%, fixed bins would put them all in one
+        groups = part.groupby(pd.qcut(part["p_profit"].rank(method="first"), min(bins, len(part)), labels=False))
+        table = groups.agg(predicted=("p_profit", "mean"), actual=("profit", "mean"), n=("profit", "size"))
+        fig.add_trace(go.Scatter(x=table["predicted"], y=table["actual"], mode="lines+markers", name=name,
+                                 line=dict(color=model_color(name), width=2),
+                                 marker=dict(size=np.clip(6 + 2 * np.sqrt(table["n"]), 8, 22),
+                                             line=dict(color="white", width=2)),
+                                 customdata=table["n"],
+                                 hovertemplate="predicted %{x:.0%} → profit %{y:.0%} of the time "
+                                               "(%{customdata} decisions)<extra>" + name + "</extra>"))
+    fig = layout(fig, "Predicted chance of profit vs how often it happened", xaxis_title="predicted chance",
+                 yaxis_title="share with a profit", xaxis_tickformat=".0%", yaxis_tickformat=".0%")
+    fig.update_xaxes(range=[0, 1])
+    fig.update_yaxes(range=[0, 1])
+    return fig
+
+
+def calibration_pit(calibration: pd.DataFrame, names: list[str], bins: int = 10) -> go.Figure:
+    """Where each outcome fell among the predicted ones (PIT): flat = right spread and centre."""
+    fig = go.Figure()
+    for name in names:
+        part = calibration[calibration["portfolio"] == name]
+        if part.empty:
+            continue
+        counts, edges = np.histogram(part["pit"], bins=bins, range=(0, 1))
+        fig.add_trace(go.Bar(x=(edges[:-1] + edges[1:]) / 2, y=counts / max(len(part), 1),
+                             name=name, marker_color=model_color(name), marker_line_width=0,
+                             hovertemplate="%{x:.0%}: %{y:.0%} of the outcomes<extra>" + name + "</extra>"))
+    fig.add_hline(y=1 / bins, line=dict(color=GREYS[0], width=1, dash="dot"), annotation_text="ideal",
+                  annotation_position="top right")
+    fig = layout(fig, "Where the outcome fell in the predicted range (flat = honest)",
+                 xaxis_title="← worse than predicted · percentile of the forecast · better than predicted →",
+                 yaxis_title="share of decisions", xaxis_tickformat=".0%", yaxis_tickformat=".0%")
+    fig.update_layout(barmode="group", bargap=0.1)
+    return fig

@@ -118,6 +118,15 @@ def test_portfolio_backtest_replays_the_optimiser(experiment, method):
     assert summary["optimised"]["fees_paid"] >= 2.0 * daily["optimised_trades"].sum() - 1e-9
     # trades only on rebalance days
     assert (daily.loc[daily.index % 5 != 0, "optimised_trades"] == 0).all()
+    # every decision's forecast is recorded next to what happened, ending where the next decision starts
+    calibration = pd.read_parquet(out / "calibration.parquet")
+    decisions = len(range(0, len(daily), 5))
+    assert len(calibration[calibration["portfolio"] == "optimised"]) == decisions
+    assert calibration["pit"].between(0, 1).all() and calibration["p_profit"].between(0, 1).all()
+    assert (calibration["q05"] <= calibration["q50"]).all() and (calibration["q50"] <= calibration["q95"]).all()
+    first = calibration.iloc[0]
+    assert first["realised"] == pytest.approx(daily["value"].iloc[4] / 10_000 - 1)
+    assert summary["calibration"]["optimised"]["decisions"] == decisions
 
 
 def test_backtest_and_optimiser_make_the_same_decision(experiment):
@@ -445,3 +454,23 @@ def test_deflated_sharpe_and_trial_counting(experiment, tmp_path):
     assert overfitting.trials(exp, "valid").empty
     summary = json.loads((out / "summary.json").read_text())
     assert summary["deflated"]["optimised"]["trials"] == len(first) + 1
+
+
+def test_calibration_scores_honest_and_overconfident_forecasts():
+    from stockml.portfolio.backtest import _scored, calibration_summary
+
+    rng = np.random.default_rng(3)
+    rows = []
+    for name, spread in (("honest", 0.02), ("overconfident", 0.01)):
+        for k in range(400):
+            centre = rng.normal(0, 0.005)
+            outcomes = np.sort(rng.normal(centre, spread, 1000))
+            realised = rng.normal(centre, 0.02)                    # the truth always has spread 0.02
+            rows.append({**_scored({"date": k, "days": 5, "value": 1.0, "outcomes": outcomes}, realised),
+                         "portfolio": name})
+    table = pd.DataFrame(rows)
+    summary = calibration_summary(table)
+    assert 0.85 < summary["honest"]["inside_90"] < 0.95 and summary["honest"]["below_5"] < 0.08
+    assert summary["overconfident"]["inside_90"] < 0.7 and summary["overconfident"]["below_5"] > 0.12
+    pit = table[table["portfolio"] == "honest"]["pit"]
+    assert abs(pit.mean() - 0.5) < 0.05 and abs(pit.std() - (1 / 12) ** 0.5) < 0.03

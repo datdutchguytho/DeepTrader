@@ -507,6 +507,52 @@ with tab_results:
             st.caption("Positions, cash and risk of each model alone are saved since version 0.4.1: run this "
                        "backtest again to see them.")
 
+    calibration = frame(out / "calibration.parquet") if (out / "calibration.parquet").exists() else pd.DataFrame()
+    if not calibration.empty:
+        calibration["portfolio"] = calibration["portfolio"].replace({"optimised": "blend"})
+        mine = [n for n in traded if n in set(calibration["portfolio"])]
+    if not calibration.empty and mine:
+        st.markdown("#### Did the predictions come true?")
+        st.caption("At every decision the Trade Advisor's outlook predicted the chance of a profit and the range "
+                   "of outcomes until the next decision (with the advice's own risk model). Here they are next "
+                   "to what happened. Honest forecasts lie on the diagonal, ~90% of outcomes fall inside the "
+                   "5-95% range, and the percentile chart is flat.")
+        rows = []
+        for n in mine:
+            part = calibration[calibration["portfolio"] == n]
+            base = part["profit"].mean()
+            climate = ((base - part["profit"]) ** 2).mean()
+            rows.append({"Portfolio": describe.get(n, f"{n} alone" if n in singles else n),
+                         "decisions": len(part), "predicted": part["p_profit"].mean(), "actual": base,
+                         "inside": ((part["realised"] >= part["q05"]) & (part["realised"] <= part["q95"])).mean(),
+                         "below": (part["realised"] < part["q05"]).mean(),
+                         "skill": 1 - part["brier"].mean() / climate if climate > 0 else None})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+            "decisions": st.column_config.NumberColumn("Decisions", format="%d"),
+            "predicted": st.column_config.NumberColumn("Predicted chance of profit (avg)", format="percent"),
+            "actual": st.column_config.NumberColumn("Profitable periods", format="percent"),
+            "inside": st.column_config.NumberColumn("Inside the 5-95% range", format="percent",
+                                                    help="should be about 90%; less = the risk was understated"),
+            "below": st.column_config.NumberColumn("Worse than the 5% worst case", format="percent",
+                                                   help="should be about 5%; more = the tails are too thin"),
+            "skill": st.column_config.NumberColumn(
+                "Brier skill", format="%+.2f",
+                help="How much better the chance of profit was than always saying the overall share of profitable "
+                     "periods (1 − Brier / Brier of that). Above 0: the chances told good periods from bad.")})
+        left, right = st.columns(2)
+        with left:
+            show(charts.calibration_reliability(calibration, mine))
+        with right:
+            show(charts.calibration_pit(calibration, mine))
+        worst = max(rows, key=lambda r: r["below"])
+        if len(calibration) / len(mine) >= 20 and worst["below"] > 0.10:
+            st.warning(f"{worst['Portfolio']}: {worst['below']:.0%} of the outcomes were worse than the predicted "
+                       "5% worst case, about twice as often as they should be. The risk model's tails are too thin: "
+                       "try the probabilistic method with a distribution model (e.g. garch) for the volatility.")
+    elif traded:
+        st.caption("Backtests made before version 0.5.3 have no record of the predictions: run it again to check "
+                   "them against what happened.")
+
     weights = frame(out / "weights.parquet")
     if not weights.empty:
         if "portfolio" not in weights:

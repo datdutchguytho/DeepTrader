@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from stockml.portfolio.advisor import Context, Trader, simulate
+from stockml.portfolio.advisor import Context, Trader, outlook, simulate
 from stockml.portfolio.rates import cash_rates
 from stockml.portfolio.selection import select_models
 from stockml.portfolio.config import PortfolioConfig
@@ -157,17 +157,23 @@ class Progress:
 
 
 def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, rates: pd.Series,
-           progress: Progress, label: str, verbose: bool = True) -> tuple[pd.DataFrame, list[dict]]:
+           progress: Progress, label: str, verbose: bool = True,
+           forecasts: list | None = None) -> tuple[pd.DataFrame, list[dict]]:
     """The Optimiser's decision on every rebalance day, in money (see the module docstring).
 
     Cash earns ``rates`` (per year): interest accrues every calendar day and is paid on the
     first trading day of the next month, as most brokers do.
+
+    With ``forecasts`` (a list), every decision also records what the advice predicted for the
+    period until the next decision (the Trade Advisor's outlook: chance of profit, quantiles)
+    and what then happened, to check the predictions (calibration).
     """
     close = context.close.ffill()                  # a missing day keeps the last price
     next_close = close.shift(-1).fillna(close)
     shares, cash, accrued = pd.Series(dtype=float), float(cfg.budget), 0.0
     rows, holdings, ex_ante_vol = [], [], np.nan
     days_to_next = pd.Series(dates[1:].append(dates[-1:] + pd.Timedelta(days=1)) - dates, index=dates).dt.days
+    pending = None                                 # the last decision's forecast, waiting for the outcome
 
     for i, date in enumerate(dates):
         price, price_next = close.loc[date], next_close.loc[date]
@@ -190,6 +196,12 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
             new = pd.Series(choice.shares, index=market.tickers)
             shares = pd.concat([outside, new[new > 0]])
             ex_ante_vol = float(np.sqrt(market.risk.variance(choice.weights)))
+            if forecasts is not None:
+                hold = min(cfg.rebalance_every, len(dates) - i)
+                pnl = outlook(market, {"c": choice}, value, days=hold, hold_days=hold,
+                              n=min(int(s.scenarios), 1000), seed=s.seed + 7919 + i,
+                              cash_rate=float(rates.loc[date]))["pnl"]["c"][:, -1] / value
+                pending = {"date": date, "days": hold, "value": value, "outcomes": np.sort(pnl)}
             after = float((shares * price.reindex(shares.index)).sum()) + cash
             holdings += [{"date": date, "ticker": t, "shares": q, "weight": q * price[t] / after}
                          for t, q in shares.items()]
@@ -211,7 +223,43 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
         row["long"], row["short"] = float(weights.sum()), 0.0
         row["ex_ante_vol"] = ex_ante_vol
         rows.append(row)
+        if pending is not None and ((i + 1) % cfg.rebalance_every == 0 or i == len(dates) - 1):
+            forecasts.append(_scored(pending, value_next / pending["value"] - 1))
+            pending = None
     return pd.DataFrame(rows), holdings
+
+
+def _scored(forecast: dict, realised: float) -> dict:
+    """One decision's forecast next to what happened (returns, share of the money)."""
+    outcomes = forecast["outcomes"]
+    p = float((outcomes > 0).mean())
+    return {"date": forecast["date"], "days": forecast["days"], "p_profit": p,
+            "expected": float(outcomes.mean()), "q05": float(np.quantile(outcomes, 0.05)),
+            "q50": float(np.quantile(outcomes, 0.5)), "q95": float(np.quantile(outcomes, 0.95)),
+            "realised": float(realised), "profit": bool(realised > 0),
+            # PIT: where the outcome fell among the predicted ones (uniform if the forecast is right)
+            "pit": float((np.searchsorted(outcomes, realised, "left") + np.searchsorted(outcomes, realised, "right"))
+                         / (2 * len(outcomes))),
+            "brier": float((p - (realised > 0)) ** 2)}
+
+
+def calibration_summary(calibration: pd.DataFrame) -> dict[str, dict]:
+    """How well the predicted chances and ranges matched what happened, per portfolio.
+
+    * predicted vs actual share of profitable periods (should be close);
+    * Brier score of the chance of profit vs always saying the actual share (skill > 0 = useful);
+    * share of outcomes inside the predicted 5-95% range (should be ~90%) and below 5% (~5%).
+    """
+    out = {}
+    for name, part in calibration.groupby("portfolio", sort=False) if len(calibration) else []:
+        base = part["profit"].mean()
+        climate = float(((base - part["profit"]) ** 2).mean())
+        out[name] = {"decisions": int(len(part)), "predicted_profit": float(part["p_profit"].mean()),
+                     "actual_profit": float(base), "brier": float(part["brier"].mean()),
+                     "brier_skill": float(1 - part["brier"].mean() / climate) if climate > 0 else float("nan"),
+                     "inside_90": float(((part["realised"] >= part["q05"]) & (part["realised"] <= part["q95"])).mean()),
+                     "below_5": float((part["realised"] < part["q05"]).mean())}
+    return out
 
 
 PER_PORTFOLIO = ("net", "gross", "turnover", "cost", "trades", "value", "fees", "interest", "positions",
@@ -266,7 +314,8 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     progress = Progress(out, n_decisions * (1 + len(singles)))
 
     # 1. the blend: the portfolio this backtest is about
-    blend, holdings = replay(context, s, dates, cfg, rates, progress, "blend")
+    forecasts = {"optimised": []}
+    blend, holdings = replay(context, s, dates, cfg, rates, progress, "blend", forecasts=forecasts["optimised"])
     daily = blend.rename(columns={c: f"optimised_{c}" for c in ("net", "gross", "turnover", "cost", "trades")})
     names = ["optimised"]
 
@@ -278,13 +327,16 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     for model in singles:
         if list(s.models) == [model]:            # the blend is this model: same result
             part, part_holdings = blend, holdings
+            forecasts[model] = forecasts["optimised"]
             ic_single[model] = {"next_day": context.ic_next_day, "holding_period": context.cumulative_ic}
             progress.done += n_decisions
         else:
             alone = replace(s, models=[model])
             ctx = Context(exp_dir, alone, splits=(cfg.split,))
             ic_single[model] = {"next_day": ctx.ic_next_day, "holding_period": ctx.cumulative_ic}
-            part, part_holdings = replay(ctx, alone, dates, cfg, rates, progress, model, verbose=False)
+            forecasts[model] = []
+            part, part_holdings = replay(ctx, alone, dates, cfg, rates, progress, model, verbose=False,
+                                         forecasts=forecasts[model])
         for c in PER_PORTFOLIO:
             daily[f"{model}_{c}"] = part[c].to_numpy()
         holdings += [{**h, "portfolio": model} for h in part_holdings]
@@ -317,6 +369,8 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
 
     benchmarks = add_benchmarks(daily, cfg.benchmarks, cfg.home_currency, cfg.stock_currency)
     daily.to_parquet(out / "daily.parquet")
+    calibration = pd.DataFrame([{**f, "portfolio": name} for name, rows in forecasts.items() for f in rows])
+    calibration.to_parquet(out / "calibration.parquet")
     pd.DataFrame(holdings).to_parquet(out / "weights.parquet")
 
     years = len(daily) / TRADING_DAYS
@@ -353,6 +407,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     from stockml.portfolio import overfitting
     traded = [n for n in names if f"{n}_net" in daily]
     overfitting.record_trials(exp_dir, cfg.to_dict(), daily, traded)
+    summary["calibration"] = calibration_summary(calibration)
     summary["deflated"] = overfitting.deflate_backtest(exp_dir, cfg.to_dict(), daily, traded)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     write_progress(out, "done", progress.total, progress.total, time.time() - progress.started)
