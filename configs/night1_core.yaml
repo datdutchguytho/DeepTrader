@@ -1,0 +1,46 @@
+# NIGHT 1 - CORE: baselines, LightGBM, risk models and the recurrent networks on 2000+ stocks.
+# The models most likely to be useful, and the ones the blend and the Trade Advisor need
+# (gru_t / factorvae give the chance of profit). Roughly 4-8 hours on a recent Mac.
+# Start: Train page -> pick this config -> Start (closing the dashboard afterwards is fine), or
+#   python -m stockml.run --config configs/night1_core.yaml --keep-awake
+# (add --dataset NAME if your dataset has another name than below).
+name: night1_core
+
+data:
+  source: dataset
+  dataset: us_top2000      # <- your 2000+ stock dataset's name (Data page), or pass --dataset NAME
+  lookback: 20
+  train_end: "2016-12-31"  # train 2005-2016, validate 2017-2019, test 2020 onwards
+  valid_end: "2019-12-31"
+  embargo_days: 1
+
+train:
+  epochs: 60
+  patience: 15             # stop after 15 epochs without a better validation score
+  batch_size: 8            # trading days per step; each day has ~2000 stocks
+  lr: 0.0005
+  weight_decay: 0.0001
+  loss: mse
+  device: auto             # the Mac GPU / an NVIDIA GPU if there is one, else the CPU
+
+backtest:
+  top_frac: 0.1            # long the top 10%, short the bottom 10%
+  cost_bps: 10             # smaller stocks cost more to trade than mega-caps
+  n_quantiles: 10
+
+models:
+  # baselines: anything that doesn't beat these is noise (seconds)
+  random: {}
+  reversal: {}
+  momentum: {}
+  historical_mean: {}
+  # trees (minutes)
+  lightgbm: {}
+  # risk models: volatility and tails for the probabilistic method (minutes)
+  ewma_vol: {}
+  garch: {}
+  # recurrent networks: each stock on its own (~30-90 minutes each)
+  gru: {hidden_size: 32, dropout: 0.2}
+  gru_t: {hidden_size: 32, dropout: 0.2}
+  lstm: {hidden_size: 32, dropout: 0.2}
+  factorvae: {hidden_size: 32, dropout: 0.2}

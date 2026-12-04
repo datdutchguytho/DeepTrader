@@ -1,0 +1,38 @@
+# NIGHT 3 - ZERO-SHOT: pretrained forecasting models (no training: they forecast every stock on every
+# scored day, so epochs and patience don't apply). Needs: pip install -e ".[pretrained]";
+# Kronos also: git clone https://github.com/shiyu-coder/Kronos external/Kronos
+# max_days = how many of the last days of validation and test are scored. Kronos samples token
+# by token and is far slower; if it is still running in the morning, stop it from the Monitor
+# page - Chronos' results are kept. Roughly 2-8 hours.
+# Start: Train page -> pick this config -> Start (closing the dashboard afterwards is fine), or
+#   python -m stockml.run --config configs/night3_zero_shot.yaml --keep-awake
+# (add --dataset NAME if your dataset has another name than below).
+name: night3_zero_shot
+
+data:
+  source: dataset
+  dataset: us_top2000      # <- your 2000+ stock dataset's name (Data page), or pass --dataset NAME
+  lookback: 20
+  train_end: "2016-12-31"  # train 2005-2016, validate 2017-2019, test 2020 onwards
+  valid_end: "2019-12-31"
+  embargo_days: 1
+
+train:
+  epochs: 60
+  patience: 15             # stop after 15 epochs without a better validation score
+  batch_size: 8            # trading days per step; each day has ~2000 stocks
+  lr: 0.0005
+  weight_decay: 0.0001
+  loss: mse
+  device: auto             # the Mac GPU / an NVIDIA GPU if there is one, else the CPU
+
+backtest:
+  top_frac: 0.1            # long the top 10%, short the bottom 10%
+  cost_bps: 10             # smaller stocks cost more to trade than mega-caps
+  n_quantiles: 10
+
+models:
+  random: {}
+  reversal: {}
+  chronos: {model_id: amazon/chronos-bolt-small, max_days: 120}
+  kronos: {model_id: NeoQuasar/Kronos-small, max_days: 20}
