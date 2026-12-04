@@ -24,7 +24,8 @@ if exp_dir is None:
 STAGE_TEXT = {
     "queued": "Starting the Python process ...",
     "starting": "Starting ...",
-    "loading data": "Loading the dataset and computing features (a few seconds; longer for big datasets).",
+    "loading data": "Loading the dataset and computing features (seconds; a few minutes with thousands of stocks).",
+    "saving data": "Saving the prepared features, so each model can load them in seconds.",
     "training": "Training.",
     "done": "Finished. See the Results page.",
     "stopped": "Stopped by you.",
@@ -91,15 +92,18 @@ def overview() -> None:
         timing = ("running for " if state.get("alive") else "ran for ") + duration(elapsed)
         st.progress(min(overall, 1.0), text=f"Overall: {finished}/{len(status)} models finished · {timing}")
         status_table(status)
+        for _, row in status[status["state"] == "loading data"].iterrows():
+            detail = loaders.read_json(exp_dir / row["model"] / "status.json", {}).get("detail", "")
+            st.caption(f"⏳ {row['model']}: {detail or 'loading the data'} ...")
         for _, row in status[status["state"] == "failed"].iterrows():
             failure = loaders.read_json(exp_dir / row["model"] / "status.json", {})
             with st.expander(f"❌ {row['model']} failed: {failure.get('error', '')}"):
                 st.code(failure.get("traceback", ""), language=None)
-    elif stage in ("queued", "starting", "loading data"):
+    elif stage in ("queued", "starting", "loading data", "saving data"):
         with st.spinner(STAGE_TEXT[stage]):
             time.sleep(0.5)
 
-    with st.expander("Log (the program's output)", expanded=stage in ("failed", "crashed", "loading data", "queued")):
+    with st.expander("Log (the program's output)", expanded=stage in ("failed", "crashed", "loading data", "saving data", "queued")):
         st.code(jobs.tail(exp_dir / "run.log", 40) or "(no output yet; experiments started from a terminal "
                 "print to that terminal instead)", language=None)
 

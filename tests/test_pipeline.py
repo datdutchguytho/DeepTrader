@@ -435,3 +435,38 @@ def test_zero_shot_model_reports_progress(data, tmp_path, monkeypatch):
     status = json.loads((tmp_path / "chronos" / "status.json").read_text(encoding="utf-8"))
     assert status["state"] == "training" and status["batches"] == 7 and 0.5 < status["progress"] <= 1.0
     assert status["batch"] == "test day 6" and status["seconds_left_max"] >= 0
+
+
+def test_models_load_the_prepared_data_instead_of_rebuilding_it(tmp_path, monkeypatch):
+    """With thousands of stocks the features take minutes: build once, every model loads them."""
+    import subprocess
+    import sys
+
+    from pathlib import Path
+
+    from stockml import run as run_module
+    from stockml.config import load_config
+
+    ROOT = Path(__file__).resolve().parents[1]
+    calls = []
+    real = run_module.build_market_data
+    monkeypatch.setattr(run_module, "build_market_data", lambda cfg: calls.append(1) or real(cfg))
+    cfg = load_config(ROOT / "configs" / "synthetic.yaml")
+    data = real(cfg.data)
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    run_module.save_experiment_info(exp, cfg, data)
+    run_module.save_data_cache(exp, data)
+    loaded = run_module.load_data(exp, cfg, RunLogger(exp / "random"))
+    assert not calls and np.array_equal(loaded.stock_features, data.stock_features, equal_nan=True)
+    run_module.drop_data_cache(exp)
+    run_module.load_data(exp, cfg, RunLogger(exp / "random"))
+    assert calls == [1]                      # no cache (e.g. a retry later): rebuilt
+    # a whole run removes the cache at the end
+    result = subprocess.run([sys.executable, "-m", "stockml.run", "--config", str(ROOT / "configs" / "synthetic.yaml"),
+                             "--models", "random", "reversal", "--exp-dir", str(tmp_path / "full")],
+                            capture_output=True, text=True, encoding="utf-8", cwd=ROOT, timeout=600)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "saving the prepared features" in result.stdout
+    assert not (tmp_path / "full" / run_module.DATA_CACHE).exists()
+    assert (tmp_path / "full" / "reversal" / "metrics.json").exists() or (tmp_path / "full" / "reversal").exists()

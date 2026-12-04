@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.4 (2026-12-04)
+
+* **Big datasets start fast**: the features are computed once per experiment and saved
+  (`_market_data.pkl`, removed when the run ends or is stopped); every model's process loads
+  them in about a second instead of recomputing them from the prices (minutes with ~2700
+  stocks, for each model, even `random`). The Monitor says what a model is doing while it
+  loads, and shows the new "saving data" stage.
+
 ## 0.6.3 (2026-12-04)
 
 * **Long runs from the dashboard**: the Train page has *Keep this computer awake until the run

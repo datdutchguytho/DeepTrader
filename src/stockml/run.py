@@ -210,11 +210,50 @@ def save_live_forecast(predictor, data: MarketData, logger) -> list[pd.DataFrame
         return []
 
 
+DATA_CACHE = "_market_data.pkl"
+
+
+def save_data_cache(exp_dir: Path, data: MarketData) -> None:
+    """The prepared features for the workers: loading them takes seconds, rebuilding them from
+    the prices minutes with thousands of stocks (once per model). Removed when the run ends."""
+    import pickle
+
+    from stockml.jobs import replace_file
+
+    tmp = exp_dir / (DATA_CACHE + ".tmp")
+    with open(tmp, "wb") as file:
+        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
+    replace_file(tmp, exp_dir / DATA_CACHE)
+
+
+def drop_data_cache(exp_dir: Path) -> None:
+    for name in (DATA_CACHE, DATA_CACHE + ".tmp"):
+        try:
+            (exp_dir / name).unlink()
+        except OSError:
+            pass
+
+
+def load_data(exp_dir: Path, cfg: ExperimentConfig, logger: RunLogger) -> MarketData:
+    cache = exp_dir / DATA_CACHE
+    if cache.exists():
+        import pickle
+
+        logger.status("loading data", progress=0.0, detail="reading the prepared features")
+        try:
+            with open(cache, "rb") as file:
+                return pickle.load(file)
+        except Exception:   # half-written or from another version: rebuild
+            pass
+    logger.status("loading data", progress=0.0,
+                  detail="computing the features from the prices (minutes with thousands of stocks)")
+    return build_market_data(cfg.data)
+
+
 def worker(exp_dir: Path, name: str) -> None:
-    """Entry point of a model's process: rebuild the data and run that one model."""
+    """Entry point of a model's process: load the prepared data and run that one model."""
     cfg = load_config(exp_dir / "config.json")
-    RunLogger(exp_dir / name).status("loading data", progress=0.0)
-    data = build_market_data(cfg.data)
+    data = load_data(exp_dir, cfg, RunLogger(exp_dir / name))
     run_model(name, cfg.models.get(name, {}), cfg, data, exp_dir)
 
 
@@ -291,6 +330,7 @@ def main() -> None:
     status = ExperimentStatus(exp_dir, list(cfg.models))
 
     def on_stop(signum, frame):  # "Stop" button on the Monitor page, or Ctrl+C
+        drop_data_cache(exp_dir)
         status.update(stage="stopped")
         print("Stopped.", flush=True)
         sys.exit(1)
@@ -313,6 +353,9 @@ def main() -> None:
     print(f"  {data.n_stocks} stocks, {len(data.dates)} days, "
           + ", ".join(f"{k}: {len(v)} days" for k, v in data.splits.items()), flush=True)
     save_experiment_info(exp_dir, cfg, data)
+    print("  saving the prepared features for the models ...", flush=True)
+    status.update(stage="saving data")
+    save_data_cache(exp_dir, data)
     del data
 
     print(f"Running {len(cfg.models)} models -> {exp_dir}", flush=True)
@@ -320,6 +363,7 @@ def main() -> None:
         status.update(done=done)
         print(f"[{done + 1}/{len(cfg.models)}] {name} ...", flush=True)
         launch_worker(exp_dir, name, status)
+    drop_data_cache(exp_dir)
     status.update(stage="done", done=len(cfg.models), current=None, worker_pid=None)
     print("Done. Results: streamlit run app/Home.py", flush=True)
 
