@@ -41,6 +41,10 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[dev]"
       - name: Lint (undefined names, unused imports)
-        run: python -m pyflakes src app tests | grep -v "'_paths' imported but unused" | tee lint.txt; test ! -s lint.txt
+        run: |
+          python -m pyflakes src app tests > pyflakes.txt || true
+          grep -v "'_paths' imported but unused" pyflakes.txt > lint.txt || true
+          cat lint.txt
+          test ! -s lint.txt
       - name: Tests
         run: python -m pytest -q tests
