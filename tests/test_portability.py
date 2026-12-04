@@ -66,3 +66,25 @@ def test_replace_file_overwrites(tmp_path):
     tmp.write_text("new", encoding="utf-8")
     replace_file(tmp, target)
     assert target.read_text(encoding="utf-8") == "new" and not tmp.exists()
+
+
+def test_keep_awake_never_fails():
+    from stockml.awake import keep_awake
+
+    assert isinstance(keep_awake(), str)   # caffeinate / Windows API / systemd-inhibit / a hint
+
+
+def test_run_command_line_overrides(tmp_path):
+    import subprocess
+    import sys
+
+    exp = tmp_path / "exp"
+    result = subprocess.run(
+        [sys.executable, "-m", "stockml.run", "--config", str(ROOT / "configs" / "synthetic.yaml"),
+         "--models", "random", "--epochs", "60", "--patience", "15", "--keep-awake", "--exp-dir", str(exp)],
+        capture_output=True, text=True, encoding="utf-8", cwd=ROOT, timeout=600)
+    assert result.returncode == 0, result.stderr[-2000:]
+    import json
+    saved = json.loads((exp / "config.json").read_text(encoding="utf-8"))
+    assert saved["train"]["epochs"] == 60 and saved["train"]["patience"] == 15
+    assert "awake" in result.stdout

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.3 (2026-12-04)
+
+* **Long runs from the dashboard**: the Train page has *Keep this computer awake until the run
+  is done* (on by default; `stockml.run --keep-awake`: caffeinate on macOS, the Windows power API,
+  systemd-inhibit on Linux) and says that the run continues after closing the tab and the
+  dashboard. On Windows a run also leaves the terminal's job object, so closing the terminal
+  doesn't end it.
+* `stockml.run --patience N --dataset NAME` overrides, next to `--epochs`.
+
 ## 0.6.2 (2026-12-04)
 
 * **Windows**: the dashboard's background jobs (downloads, training, backtests, tuning) work on

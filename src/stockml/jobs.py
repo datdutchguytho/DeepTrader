@@ -42,8 +42,17 @@ def launch(args: list[str], log_path: Path) -> int:
     else:         # its own session / process group, so "stop" also stops its workers
         group = {"start_new_session": True}
     with open(log_path, "w", encoding="utf-8") as log:
-        process = subprocess.Popen([sys.executable, *args], stdout=log, stderr=subprocess.STDOUT, env=env,
-                                   cwd=ROOT, **group)
+        command = [sys.executable, *args]
+        if WINDOWS:
+            # Also leave the terminal's job object (Windows Terminal, VS Code), so closing the
+            # terminal that runs the dashboard does not end the run; not every job allows it.
+            try:
+                process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=ROOT,
+                                           creationflags=group["creationflags"] | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+                return process.pid
+            except OSError:
+                pass
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=ROOT, **group)
     return process.pid
 
 

@@ -221,12 +221,17 @@ with st.expander("The complete config (what will be run)"):
                                  + config_to_yaml(cfg), encoding="utf-8")
         st.success(f"Saved. Run it from a terminal with `python -m stockml.run --config {save_as}`")
 
+awake = st.checkbox("Keep this computer awake until the run is done", value=True, key="train_keep_awake",
+                    help="Stops the computer from going to sleep while training (the screen may still switch "
+                         "off). On a MacBook keep the lid open and the charger in.")
+st.caption("The run continues in the background: after starting you can close this browser tab and even the "
+           "dashboard (its terminal window). Open the dashboard again any time to follow it on the Monitor page.")
 if st.button("▶ Start training", type="primary", disabled=not chosen):
     exp_dir = RUNS_DIR / f"{name}_{datetime.now():%Y%m%d_%H%M%S}"
     exp_dir.mkdir(parents=True)
     (exp_dir / "config.yaml").write_text(config_to_yaml(cfg), encoding="utf-8")
-    jobs.launch(["-m", "stockml.run", "--config", str(exp_dir / "config.yaml"), "--exp-dir", str(exp_dir)],
-                exp_dir / "run.log")
+    jobs.launch(["-m", "stockml.run", "--config", str(exp_dir / "config.yaml"), "--exp-dir", str(exp_dir),
+                 *(["--keep-awake"] if awake else [])], exp_dir / "run.log")
     st.session_state["experiment"] = exp_dir.name
     st.switch_page("pages/3_Monitor.py")
 

@@ -260,8 +260,12 @@ def main() -> None:
     parser.add_argument("--models", nargs="*", help="subset of the models in the config (or any registered name)")
     parser.add_argument("--name", help="experiment name (default: from config)")
     parser.add_argument("--epochs", type=int, help="override train.epochs")
+    parser.add_argument("--patience", type=int, help="override train.patience (epochs without improvement)")
+    parser.add_argument("--dataset", help="override data.dataset (a saved dataset name)")
     parser.add_argument("--device", help="override train.device (cpu, cuda, mps)")
     parser.add_argument("--exp-dir", help="results folder (default: runs/<name>_<timestamp>)")
+    parser.add_argument("--keep-awake", action="store_true",
+                        help="stop the computer from sleeping until the run ends (macOS, Windows, Linux)")
     parser.add_argument("--worker", nargs=2, metavar=("EXP_DIR", "MODEL"), help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -274,6 +278,10 @@ def main() -> None:
         cfg.name = args.name
     if args.epochs:
         cfg.train.epochs = args.epochs
+    if args.patience:
+        cfg.train.patience = args.patience
+    if args.dataset:
+        cfg.data.source, cfg.data.dataset = "dataset", args.dataset
     if args.device:
         cfg.train.device = args.device
     if args.models:
@@ -289,6 +297,9 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
+    if args.keep_awake:
+        from stockml.awake import keep_awake
+        print(keep_awake().capitalize() + ".", flush=True)
 
     print(f"Loading data ({cfg.data.source}{': ' + cfg.data.dataset if cfg.data.dataset else ''}) "
           "and computing features ...", flush=True)
