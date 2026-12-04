@@ -50,4 +50,5 @@ jobs:
           cat lint.txt
           test ! -s lint.txt
       - name: Tests
-        run: python -m pytest -q tests
+        # -v and the faulthandler timeout: a hanging test prints its name and where it waits
+        run: python -m pytest -v -o faulthandler_timeout=180 tests
