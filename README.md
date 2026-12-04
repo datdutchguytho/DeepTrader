@@ -136,6 +136,18 @@ attention maps from `insight_tensors()` to see them on the Model Insights page.
 
 ## Troubleshooting
 
+* **`No module named 'stockml'` when running `python -m stockml...` in a terminal.** The
+  project isn't installed in the Python you're running. In the project folder, with the
+  virtual environment active: `python -m pip install -e ".[pretrained]"` (use `python -m pip`
+  so it installs into that same Python, not e.g. Anaconda's). Or prefix the command with
+  `PYTHONPATH=src` (macOS/Linux) / run `$env:PYTHONPATH="src"` first (Windows PowerShell).
+  The dashboard doesn't need this.
+* **`Library not loaded: @rpath/libomp.dylib` (macOS, LightGBM).** LightGBM needs the
+  OpenMP runtime: `brew install libomp` once (Homebrew: https://brew.sh).
+* **Windows.** Everything runs on Windows (tested on every push). Use PowerShell: activate
+  the environment with `.venv\Scripts\Activate.ps1`. To keep the PC awake overnight, set
+  *Settings → System → Power → Sleep* to *Never* while plugged in; schedule daily runs with
+  the Task Scheduler.
 * **`OMP: Error #15 ... libomp.dylib already initialized` (macOS).** PyTorch and LightGBM
   each ship an OpenMP runtime, and loading both in one process aborts. `stockml.run`
   therefore trains every model in its own process, and the LightGBM process never imports

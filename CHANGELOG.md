@@ -10,6 +10,8 @@
   "≈" failed to load, logs failed to write); job output is forced to UTF-8.
 * Status files are replaced with a short retry (Windows refuses while the dashboard reads them).
 * CI also runs on Windows and macOS; a test fails when a file is opened without an encoding.
+* macOS: a missing OpenMP library for LightGBM now says `brew install libomp` instead of a
+  `dlopen` error. README troubleshooting for `No module named 'stockml'`, libomp and Windows.
 
 ## 0.6.1 (2026-12-04)
 

@@ -32,7 +32,8 @@ def _text_io_without_encoding(path: Path) -> list[int]:
 
 def test_text_files_are_read_and_written_as_utf8():
     """Windows defaults to cp1252: docs with "→" or "≈" fail to load, logs fail to write."""
-    missing = {str(p.relative_to(ROOT)): lines for p in [*ROOT.glob("src/**/*.py"), *ROOT.glob("app/**/*.py")]
+    missing = {str(p.relative_to(ROOT)): lines for p in [*ROOT.glob("src/**/*.py"), *ROOT.glob("app/**/*.py"),
+                                                                 *ROOT.glob("tests/*.py")]
                if (lines := _text_io_without_encoding(p))}
     assert not missing, f"add encoding=\"utf-8\" at: {missing}"
 

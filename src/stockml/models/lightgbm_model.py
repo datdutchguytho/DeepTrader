@@ -11,7 +11,13 @@ from __future__ import annotations
 
 import time
 
-import lightgbm as lgb
+try:
+    import lightgbm as lgb
+except OSError as error:   # macOS: the compiled library needs the OpenMP runtime
+    if "libomp" in str(error):
+        raise ImportError("LightGBM needs the OpenMP library on macOS. Install it once with Homebrew: "
+                          "`brew install libomp` (Homebrew: https://brew.sh), then start again.") from error
+    raise
 import numpy as np
 
 from stockml.data.dataset import MarketData

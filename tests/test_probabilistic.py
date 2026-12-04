@@ -92,7 +92,7 @@ def experiment(data, tmp_path_factory):
 
 
 def test_run_saves_distribution_results(experiment):
-    summary = json.loads((experiment / "ewma_vol" / "summary.json").read_text())
+    summary = json.loads((experiment / "ewma_vol" / "summary.json").read_text(encoding="utf-8"))
     assert "nll" in summary["test"]["distribution"]
     assert (experiment / "ewma_vol" / "test_distribution.parquet").exists()
     assert not (experiment / "reversal" / "test_distribution.parquet").exists()
@@ -105,7 +105,7 @@ def test_portfolio_backtest_replays_the_optimiser(experiment, method):
     cfg = PortfolioConfig(name=method, models=["reversal"], method=method, vol_model="ewma_vol", budget=10_000,
                           fee_per_trade=2.0, max_weight=0.3, rebalance_every=5, scenarios=300)
     out = run_portfolio(experiment, cfg)
-    summary = json.loads((out / "summary.json").read_text())
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     daily = pd.read_parquet(out / "daily.parquet")
     weights = pd.read_parquet(out / "weights.parquet")
     assert {"optimised", "top", "equal_weight"} <= set(summary["strategies"])
@@ -205,7 +205,7 @@ def test_benchmark_from_stooq_zip_and_comparison(experiment, tmp_path, monkeypat
     cfg = PortfolioConfig(name="vs_spy", models=["reversal"], max_weight=0.3, rebalance_every=5, last_days=40,
                           benchmarks=["SPY"])
     out = run_portfolio(experiment, cfg)
-    summary = json.loads((out / "summary.json").read_text())
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["period"]["days"] == 40 and "SPY" in summary["strategies"]
     # the equal-weight portfolio is (almost) the index: same dates, same returns
     row = next(r for r in summary["relative"] if r["portfolio"] == "equal_weight")
@@ -222,10 +222,10 @@ def test_cash_interest_and_each_model(experiment):
     base = dict(models=["reversal", "ewma_vol"], rebalance_every=10, last_days=40, max_weight=0.2,
                 allow_cash=True, max_volatility=0.02)
     none = json.loads((run_portfolio(experiment, PortfolioConfig(name="no_interest", **base))
-                       / "summary.json").read_text())
+                       / "summary.json").read_text(encoding="utf-8"))
     out = run_portfolio(experiment, PortfolioConfig(name="interest", cash_interest="fixed", cash_rate=0.05,
                                                     each_model=True, **base))
-    paid = json.loads((out / "summary.json").read_text())
+    paid = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert none["optimised"]["interest_earned"] == 0
     assert paid["optimised"]["interest_earned"] > 0
     assert paid["models_alone"] == ["reversal", "ewma_vol"]
@@ -259,7 +259,7 @@ def test_auto_select_drops_models_without_skill(experiment):
     assert table["decision"].astype(bool).all()          # every model has a reason
     out = run_portfolio(experiment, PortfolioConfig(name="auto", models=["reversal", "ewma_vol"], auto_select=True,
                                                     min_t=-100, rebalance_every=10, last_days=40))
-    summary = json.loads((out / "summary.json").read_text())
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["auto_selected"] and summary["blend"] and (out / "selection.parquet").exists()
 
 
@@ -452,7 +452,7 @@ def test_deflated_sharpe_and_trial_counting(experiment, tmp_path):
                                              last_days=40))
     assert len(overfitting.trials(exp, "test")) == len(first) + 1     # only the blend changed
     assert overfitting.trials(exp, "valid").empty
-    summary = json.loads((out / "summary.json").read_text())
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["deflated"]["optimised"]["trials"] == len(first) + 1
 
 
@@ -505,7 +505,7 @@ def test_delisted_stocks_are_paid_out_at_the_delisting_return(experiment, tmp_pa
                                                  rebalance_every=5, last_days=40, delisting_return=loss))
         daily = pd.read_parquet(out / "daily.parquet")
         weights = pd.read_parquet(out / "weights.parquet")
-        summary = json.loads((out / "summary.json").read_text())
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
         paid = summary["survivorship"]["paid_out"]["optimised"]
         assert paid > 0                                              # it was held when it stopped
         assert victim not in set(weights.loc[weights["date"] > stop, "ticker"])
@@ -569,8 +569,8 @@ def test_tuning_search_on_validation(experiment, data, tmp_path):
     assert tuning._split("gru", {"hidden_size": 32, "lr": 1e-3}) == {"hidden_size": 32, "train": {"lr": 1e-3}}
 
     out = tuning.tune(experiment, "lightgbm", trials=3, seed=1, out=tmp_path / "tune", data=data)
-    rows = [json.loads(line) for line in (out / "trials.jsonl").read_text().splitlines()]
-    best = json.loads((out / "best.json").read_text())
+    rows = [json.loads(line) for line in (out / "trials.jsonl").read_text(encoding="utf-8").splitlines()]
+    best = json.loads((out / "best.json").read_text(encoding="utf-8"))
     assert len(rows) == 3 and rows[0]["settings"] == {}            # trial 0 = the current settings
     assert best["valid_rank_ic"] == max(r["valid_rank_ic"] for r in rows)
     assert best["current_rank_ic"] == rows[0]["valid_rank_ic"]

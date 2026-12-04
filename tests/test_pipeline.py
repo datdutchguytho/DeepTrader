@@ -235,7 +235,7 @@ def test_stooq_import_reports_why_stocks_are_missing(tmp_path, monkeypatch, caps
     assert sorted(prices["ticker"].unique()) == ["AAA", "BBB"]
     assert not prices.duplicated(["date", "ticker"]).any()
     assert prices.loc[prices["ticker"] == "AAA", "volume"].iloc[0] == 1e7   # the more traded file wins
-    saved = json.loads((tmp_path / "datasets" / "s" / "meta.json").read_text())
+    saved = json.loads((tmp_path / "datasets" / "s" / "meta.json").read_text(encoding="utf-8"))
     assert saved["candidates"] == 2 and saved["removed"]["same ticker in another folder"] == 1
     assert "only 2 qualify" in capsys.readouterr().out
 
@@ -271,7 +271,7 @@ def test_finish_now_keeps_a_usable_model(data, tmp_path):
     from stockml.training.run_logger import FINISH_FILE, RunLogger
 
     logger = RunLogger(tmp_path / "lgb")
-    (tmp_path / "lgb" / FINISH_FILE).write_text("now")
+    (tmp_path / "lgb" / FINISH_FILE).write_text("now", encoding="utf-8")
     model = LightGBMModel(num_boost_round=500)
     model.fit(data, logger)
     assert model.booster.current_iteration() <= 2
@@ -309,7 +309,7 @@ def test_docs_parse_for_the_dashboard(tmp_path):
         assert parsed.headings and parsed.headings[0].level == 1, doc.path
         anchors = [h.anchor for h in parsed.headings]
         assert len(anchors) == len(set(anchors))
-        text = doc.path.read_text()
+        text = doc.path.read_text(encoding="utf-8")
         prose = re.sub(r"```.*?```", "", text, flags=re.S)
         prose = re.sub(r"`[^`]*`", "", prose)
         assert prose.count("$$") % 2 == 0, f"unbalanced $$ in {doc.path}"
@@ -319,9 +319,9 @@ def test_docs_parse_for_the_dashboard(tmp_path):
 
     page = tmp_path / "docs" / "page.md"
     page.parent.mkdir()
-    (tmp_path / "docs" / "other.md").write_text("# Other\n")
+    (tmp_path / "docs" / "other.md").write_text("# Other\n", encoding="utf-8")
     page.write_text("# Title\n\nSee [the other](other.md#part) and [web](https://x.org).\n\n"
-                    "```bash\n# not a heading\n```\n\n![a chart](img.png)\n\n## Part $x$\n## Part $y$\n")
+                    "```bash\n# not a heading\n```\n\n![a chart](img.png)\n\n## Part $x$\n## Part $y$\n", encoding="utf-8")
     parsed = library.parse(page)
     assert [b.kind for b in parsed.blocks] == ["heading", "text", "image", "heading", "heading"]
     assert "**the other** ↗" in parsed.blocks[1].text and "https://x.org" in parsed.blocks[1].text
@@ -402,7 +402,7 @@ def test_walk_forward_folds_never_look_ahead(tmp_path):
     assert len(make_folds(data, 50)[0]) < 50 and make_folds(data, 50)[1]          # too many: dropped, noted
 
     run_model("reversal", {}, cfg, data, tmp_path)
-    summary = json.loads((tmp_path / "reversal" / "summary.json").read_text())
+    summary = json.loads((tmp_path / "reversal" / "summary.json").read_text(encoding="utf-8"))
     wf = summary["walk_forward"]
     assert len(wf["folds"]) == 3 and wf["combined"]["n_days"] > summary["test"]["n_days"]
     assert wf["folds"][-1]["rank_ic"] == pytest.approx(summary["test"]["rank_ic"])
@@ -432,6 +432,6 @@ def test_zero_shot_model_reports_progress(data, tmp_path, monkeypatch):
     model.fit(data, logger)
     scores = model.predict(data, "test")
     assert np.isfinite(scores[-7:]).any() and np.isnan(scores[:-7]).all()
-    status = json.loads((tmp_path / "chronos" / "status.json").read_text())
+    status = json.loads((tmp_path / "chronos" / "status.json").read_text(encoding="utf-8"))
     assert status["state"] == "training" and status["batches"] == 7 and 0.5 < status["progress"] <= 1.0
     assert status["batch"] == "test day 6" and status["seconds_left_max"] >= 0
