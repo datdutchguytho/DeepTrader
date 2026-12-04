@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.2 (2026-12-04)
+
+* **Windows**: the dashboard's background jobs (downloads, training, backtests, tuning) work on
+  Windows. Checking a job no longer uses POSIX-only calls (`os.WNOHANG`; `os.kill(pid, 0)`, which
+  on Windows sends Ctrl+C); Stop ends the whole process tree (`taskkill /T`); jobs start without a
+  console window.
+* Every text file is read and written as UTF-8 (Windows defaulted to cp1252: docs with "→" or
+  "≈" failed to load, logs failed to write); job output is forced to UTF-8.
+* Status files are replaced with a short retry (Windows refuses while the dashboard reads them).
+* CI also runs on Windows and macOS; a test fails when a file is opened without an encoding.
+
 ## 0.6.1 (2026-12-04)
 
 * **Expected growth of stocks** (`equity_premium`: none / fixed / history, `premium_rate`): the

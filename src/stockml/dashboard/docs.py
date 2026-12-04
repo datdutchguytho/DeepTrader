@@ -74,7 +74,7 @@ def documents(root: Path = ROOT) -> list[Doc]:
 
 
 def title_of(path: Path) -> str:
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("# "):
             return line[2:].strip()
     return path.stem.replace("_", " ").title()
@@ -147,7 +147,7 @@ def parse(path: Path) -> Parsed:
             blocks.append(Block("text", text))
         buffer.clear()
 
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.lstrip().startswith("```"):
             in_code = not in_code
             buffer.append(line)
@@ -185,7 +185,7 @@ def search(docs: list[Doc], query: str, context: int = 60) -> list[tuple[Doc, in
     words = [w for w in query.lower().split() if w]
     found = []
     for doc in docs:
-        text = doc.path.read_text()
+        text = doc.path.read_text(encoding="utf-8")
         lower = text.lower()
         if not words or not all(w in lower for w in words):
             continue

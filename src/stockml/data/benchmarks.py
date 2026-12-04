@@ -66,7 +66,7 @@ def save_benchmark(ticker: str, frame: pd.DataFrame, source: str) -> Path:
         "ticker": ticker.upper(), "source": source, "description": SUGGESTED.get(ticker.upper(), ""),
         "start": str(frame["date"].min().date()), "end": str(frame["date"].max().date()),
         "days": len(frame), "created": time.strftime("%Y-%m-%d %H:%M"),
-    }, indent=2))
+    }, indent=2), encoding="utf-8")
     return path
 
 
@@ -74,7 +74,7 @@ def list_benchmarks() -> pd.DataFrame:
     rows = []
     for path in sorted(BENCHMARKS_DIR.glob("*.json")):
         try:
-            rows.append(json.loads(path.read_text()))
+            rows.append(json.loads(path.read_text(encoding="utf-8")))
         except json.JSONDecodeError:
             continue
     return pd.DataFrame(rows)

@@ -68,11 +68,11 @@ def overview() -> None:
                        help="Stop training this model after the current batch, keep the best weights so far "
                             "(best validation epoch), score it as usual, then go on with the next model."
                             + ("" if trained else " Only for models that train (LightGBM, neural networks).")):
-            (exp_dir / current / FINISH_FILE).write_text(str(time.time()))
+            (exp_dir / current / FINISH_FILE).write_text(str(time.time()), encoding="utf-8")
             st.toast(f"{current}: finishing after the current batch ...")
         if c[1].button(f"⏭ Skip {current}", width="stretch",
                        help="Abandon this model now (no results) and go on with the next model."):
-            (exp_dir / current / SKIP_FILE).write_text(str(time.time()))
+            (exp_dir / current / SKIP_FILE).write_text(str(time.time()), encoding="utf-8")
             jobs.stop_process(state.get("worker_pid"))
             st.toast(f"{current} skipped")
             time.sleep(1)

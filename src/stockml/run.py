@@ -246,7 +246,7 @@ def launch_worker(exp_dir: Path, name: str, status: ExperimentStatus) -> None:
     if code != 0:
         # The process died without reporting (e.g. a native crash or out of memory).
         status_file = exp_dir / name / "status.json"
-        if not status_file.exists() or '"failed"' not in status_file.read_text():
+        if not status_file.exists() or '"failed"' not in status_file.read_text(encoding="utf-8"):
             why = {-9: " (killed by the system, usually because it ran out of memory: try fewer stocks, a "
                        "smaller batch_size or a smaller model)", 137: " (killed, usually out of memory)",
                    -11: " (crashed inside a library: segmentation fault)"}.get(code, "")

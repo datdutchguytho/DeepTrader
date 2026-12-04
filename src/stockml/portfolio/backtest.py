@@ -32,6 +32,7 @@ from stockml.portfolio.advisor import Context, Trader, outlook, simulate
 from stockml.portfolio.rates import cash_rates
 from stockml.portfolio.selection import select_models
 from stockml.portfolio.config import PortfolioConfig
+from stockml.jobs import replace_file
 
 TRADING_DAYS = 252
 
@@ -291,7 +292,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     exp_dir = Path(exp_dir)
     out = exp_dir / "portfolios" / cfg.name
     out.mkdir(parents=True, exist_ok=True)
-    (out / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2))
+    (out / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
     write_progress(out, "preparing", 0, 1)
     if not cfg.models:
         raise ValueError("Choose at least one model.")
@@ -429,7 +430,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
                                "paid_out": {n: float(daily[f"{n}_delisted"].sum()) for n in traded
                                             if f"{n}_delisted" in daily}}
     summary["deflated"] = overfitting.deflate_backtest(exp_dir, cfg.to_dict(), daily, traded)
-    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     write_progress(out, "done", progress.total, progress.total, time.time() - progress.started)
     o = summary["optimised"]
     print(f"Done: {o['start_value']:,.0f} -> {o['end_value']:,.0f}; net Sharpe "
@@ -441,5 +442,5 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
 def write_progress(out: Path, state: str, done: int, total: int, elapsed: float = 0.0, label: str = "") -> None:
     tmp = out / "progress.tmp"
     tmp.write_text(json.dumps({"state": state, "done": done, "total": total, "elapsed": elapsed,
-                               "label": label, "updated": time.time()}))
-    tmp.replace(out / "progress.json")
+                               "label": label, "updated": time.time()}), encoding="utf-8")
+    replace_file(tmp, out / "progress.json")

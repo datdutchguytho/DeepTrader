@@ -117,7 +117,7 @@ def record_trials(exp_dir: Path, config: dict, daily: pd.DataFrame, portfolios: 
     path = Path(exp_dir) / "portfolios" / TRIALS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     dates = pd.to_datetime(daily["date"])
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         for name in portfolios:
             m = sharpe_moments(daily[f"{name}_net"])
             f.write(json.dumps({
@@ -132,13 +132,13 @@ def _backfill(exp_dir: Path) -> None:
     path = root / TRIALS_FILE
     logged = set()
     if path.exists():
-        logged = {json.loads(line)["backtest"] for line in path.read_text().splitlines() if line.strip()}
+        logged = {json.loads(line)["backtest"] for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
     for folder in sorted(root.iterdir()) if root.exists() else []:
         if folder.name in logged or not (folder / "summary.json").exists() or not (folder / "daily.parquet").exists():
             continue
         try:
-            config = json.loads((folder / "config.json").read_text())
-            summary = json.loads((folder / "summary.json").read_text())
+            config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+            summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
             daily = pd.read_parquet(folder / "daily.parquet")
             traded = [n for n in summary.get("strategies", {}) if n not in summary.get("benchmarks", [])
                       and f"{n}_net" in daily]
@@ -154,7 +154,7 @@ def trials(exp_dir: Path, split: str | None = None) -> pd.DataFrame:
     columns = ["time", "backtest", "portfolio", "split", "start", "end", "key", "sr", "days"]
     if not path.exists():
         return pd.DataFrame(columns=columns)
-    table = pd.DataFrame([json.loads(line) for line in path.read_text().splitlines() if line.strip()])
+    table = pd.DataFrame([json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()])
     if split is not None:
         table = table[table["split"] == split]
     return table.drop_duplicates(["key", "start", "end"], keep="last").reset_index(drop=True)

@@ -25,7 +25,7 @@ HEADER = ("# Model settings saved from the Models page. Only values that differ 
 def load(path: Path = PATH) -> dict[str, dict]:
     if not path.exists():
         return {}
-    raw = yaml.safe_load(path.read_text()) or {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return {m: dict(v or {}) for m, v in raw.items()}
 
 
@@ -33,7 +33,7 @@ def save(settings: dict[str, dict], path: Path = PATH) -> None:
     settings = {m: v for m, v in settings.items() if v}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(HEADER + (yaml.safe_dump(_plain(settings), sort_keys=False, default_flow_style=None)
-                              if settings else ""))
+                              if settings else ""), encoding="utf-8")
 
 
 def merge(base: dict | None, saved: dict | None) -> dict:

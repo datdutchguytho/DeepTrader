@@ -57,7 +57,7 @@ def currency_of(ticker: str, default: str = "USD") -> str:
     import json
     meta = _path(ticker).with_suffix(".json")
     if meta.exists():
-        known = json.loads(meta.read_text()).get("currency")
+        known = json.loads(meta.read_text(encoding="utf-8")).get("currency")
         if known:
             return known.upper()
     return "EUR" if ticker.upper().endswith(EURO_SUFFIXES) else default

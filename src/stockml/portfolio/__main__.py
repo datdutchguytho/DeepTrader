@@ -39,13 +39,13 @@ def main() -> None:
     exp_dir = Path(args.pop("exp_dir"))
     cfg = PortfolioConfig(**args)
     (exp_dir / "portfolios" / cfg.name).mkdir(parents=True, exist_ok=True)
-    (exp_dir / "portfolios" / cfg.name / "job.json").write_text(json.dumps({"pid": os.getpid()}))
+    (exp_dir / "portfolios" / cfg.name / "job.json").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
     try:
         run_portfolio(exp_dir, cfg)
     except Exception as error:
         out = exp_dir / "portfolios" / cfg.name
         write_progress(out, "failed", 0, 1)
-        (out / "error.txt").write_text(f"{type(error).__name__}: {error}")
+        (out / "error.txt").write_text(f"{type(error).__name__}: {error}", encoding="utf-8")
         print(f"FAILED: {type(error).__name__}: {error}", flush=True)
         sys.exit(1)
 

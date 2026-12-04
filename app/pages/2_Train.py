@@ -218,13 +218,13 @@ with st.expander("The complete config (what will be run)"):
     save_as = st.text_input("Save as config file", f"configs/{name}.yaml")
     if st.button("Save config"):
         Path(save_as).write_text(f"# {name}: saved from the dashboard on {datetime.now():%Y-%m-%d %H:%M}\n"
-                                 + config_to_yaml(cfg))
+                                 + config_to_yaml(cfg), encoding="utf-8")
         st.success(f"Saved. Run it from a terminal with `python -m stockml.run --config {save_as}`")
 
 if st.button("▶ Start training", type="primary", disabled=not chosen):
     exp_dir = RUNS_DIR / f"{name}_{datetime.now():%Y%m%d_%H%M%S}"
     exp_dir.mkdir(parents=True)
-    (exp_dir / "config.yaml").write_text(config_to_yaml(cfg))
+    (exp_dir / "config.yaml").write_text(config_to_yaml(cfg), encoding="utf-8")
     jobs.launch(["-m", "stockml.run", "--config", str(exp_dir / "config.yaml"), "--exp-dir", str(exp_dir)],
                 exp_dir / "run.log")
     st.session_state["experiment"] = exp_dir.name

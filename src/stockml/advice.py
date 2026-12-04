@@ -58,7 +58,7 @@ def defaults_of(model: str) -> dict:
     spec = importlib.util.find_spec(module)
     if spec is None or not spec.origin:
         return dict(preset)
-    tree = ast.parse(Path(spec.origin).read_text())
+    tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == cls:
             for item in node.body:

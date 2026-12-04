@@ -34,6 +34,7 @@ from stockml.jobs import is_alive
 from stockml.data.sources import clean_prices
 from stockml.data.synthetic import make_synthetic_market
 from stockml.data.universe import UNIVERSES, get_universe
+from stockml.jobs import replace_file
 
 DATASETS_DIR = Path("data/datasets")
 
@@ -320,15 +321,15 @@ def import_old_downloads(cache_dir: str = "data/cache") -> list[str]:
 
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 
 
 def _write_json(path: Path, obj: dict) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, default=str))
-    tmp.replace(path)
+    tmp.write_text(json.dumps(obj, indent=2, default=str), encoding="utf-8")
+    replace_file(tmp, path)
 
 
 def main() -> None:

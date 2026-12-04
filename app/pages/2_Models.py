@@ -258,7 +258,7 @@ c[2].caption(("**Unsaved changes.** " if unsaved else "All changes saved. ")
                "The Train page applies them on top of the chosen config file.")
 if st.session_state.ms_saved:
     with st.expander("Saved settings file"):
-        st.code(model_settings.PATH.read_text() if model_settings.PATH.exists() else "", language="yaml")
+        st.code(model_settings.PATH.read_text(encoding="utf-8") if model_settings.PATH.exists() else "", language="yaml")
 
 # ------------------------------------------------------------------ tuning --
 st.divider()
@@ -302,7 +302,7 @@ else:
         pid = jobs.launch(["-m", "stockml.tuning", "--exp-dir", str(exp_dir), "--model", model,
                            "--trials", str(int(n_trials)), "--max-minutes", str(minutes), "--out", str(out)],
                           out / "run.log")
-        (out / "job.json").write_text(json.dumps({"pid": pid}))
+        (out / "job.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
         st.session_state["tune_run"] = out.name
         st.session_state[f"tune_pick_{model}_{exp_name}"] = out.name      # show the new run
         st.rerun()
@@ -338,7 +338,7 @@ else:
         tuning_progress()
         rows = []
         if (out / "trials.jsonl").exists():
-            rows = [json.loads(line) for line in (out / "trials.jsonl").read_text().splitlines() if line.strip()]
+            rows = [json.loads(line) for line in (out / "trials.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
         if rows:
             table = pd.DataFrame([{"trial": "1 (current)" if r["trial"] == 0 else str(r["trial"] + 1),
                                    "valid rank IC": r.get("valid_rank_ic"), "t-stat": r.get("valid_t"),
@@ -380,4 +380,4 @@ else:
                 "seconds": st.column_config.NumberColumn(format="%.0f")})
         with st.expander("Log"):
             log = out / "run.log"
-            st.code(log.read_text()[-5000:] if log.exists() else "", language=None)
+            st.code(log.read_text(encoding="utf-8")[-5000:] if log.exists() else "", language=None)

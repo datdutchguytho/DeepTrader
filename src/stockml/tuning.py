@@ -121,7 +121,7 @@ def tune(exp_dir: Path, model: str, trials: int = 20, seed: int = 0, max_minutes
     out = Path(out or exp_dir / "tuning" / f"{model}_{time.strftime('%Y%m%d_%H%M%S')}")
     out.mkdir(parents=True, exist_ok=True)
     status = lambda **kw: (out / "status.json").write_text(json.dumps(  # noqa: E731
-        {"model": model, "trials": trials, "updated": time.time(), **kw}))
+        {"model": model, "trials": trials, "updated": time.time(), **kw}), encoding="utf-8")
     status(state="loading data", done=0)
     print(f"Tuning {model} on {exp_dir.name}: {trials} trials, judged on the validation period. "
           f"Searching {', '.join(space)}.", flush=True)
@@ -132,7 +132,7 @@ def tune(exp_dir: Path, model: str, trials: int = 20, seed: int = 0, max_minutes
     rng = np.random.default_rng(seed)
     started, results = time.time(), []
     (out / "config.json").write_text(json.dumps({"experiment": str(exp_dir), "model": model, "trials": trials,
-                                                 "seed": seed, "space": space, "current": current}, default=str))
+                                                 "seed": seed, "space": space, "current": current}, default=str), encoding="utf-8")
     for k in range(trials):
         if max_minutes and time.time() - started > max_minutes * 60:
             print(f"Time limit of {max_minutes:g} minutes reached after {k} trials.", flush=True)
@@ -158,7 +158,7 @@ def tune(exp_dir: Path, model: str, trials: int = 20, seed: int = 0, max_minutes
             row.update(error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()[-2000:])
         row["seconds"] = time.time() - t0
         results.append(row)
-        with (out / "trials.jsonl").open("a") as f:
+        with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, default=str) + "\n")
         label = "current settings" if k == 0 else ", ".join(f"{n}={v}" for n, v in tried.items())
         score = f"valid rank IC {row['valid_rank_ic']:+.4f}" if "valid_rank_ic" in row else f"FAILED {row['error']}"
@@ -175,7 +175,7 @@ def tune(exp_dir: Path, model: str, trials: int = 20, seed: int = 0, max_minutes
                  "valid_rank_ic": best["valid_rank_ic"], "valid_t": best.get("valid_t"),
                  "current_rank_ic": baseline["valid_rank_ic"] if baseline else None,
                  "average_rank_ic": float(np.mean(ics)), "luck_gain": luck_gain(ics), "trials": len(scored)}
-    (out / "best.json").write_text(json.dumps(best_info, indent=2, default=str))
+    (out / "best.json").write_text(json.dumps(best_info, indent=2, default=str), encoding="utf-8")
     status(state="done", done=len(results))
     gain = best["valid_rank_ic"] - float(np.mean(ics))
     print(f"Best: trial {best['trial']}, valid rank IC {best['valid_rank_ic']:+.4f} "

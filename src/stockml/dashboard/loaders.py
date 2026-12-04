@@ -38,7 +38,7 @@ def experiment_state(exp_dir: Path) -> dict:
 
 def read_json(path: Path, default=None):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return default
 
@@ -46,7 +46,7 @@ def read_json(path: Path, default=None):
 def read_jsonl(path: Path) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame()
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     return pd.DataFrame(rows)
 
 

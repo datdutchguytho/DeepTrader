@@ -146,7 +146,7 @@ def _build(cls, values: dict[str, Any] | None):
 
 def load_config(path: str | Path) -> ExperimentConfig:
     """Read a YAML config (``configs/*.yaml``) or a ``config.json`` saved by a run."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         raw = json.load(f) if str(path).endswith(".json") else (yaml.safe_load(f) or {})
     return config_from_dict(raw)
 
@@ -207,7 +207,7 @@ def describe(cls=ExperimentConfig, prefix: str = "") -> list[dict[str, Any]]:
 def read_header(path: str | Path) -> str:
     """The comment block at the top of a YAML config, as plain text."""
     lines = []
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.startswith("#"):
             break
         lines.append(line.lstrip("# ").rstrip())

@@ -40,15 +40,15 @@ def folder(name: str) -> Path:
 
 
 def _read(path: Path, default):
-    return json.loads(path.read_text()) if path.exists() else default
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
 def _lines(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
 def _append(path: Path, row: dict) -> None:
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, default=str) + "\n")
 
 
@@ -61,9 +61,9 @@ def create(name: str, exp_dir: Path, settings: AdvisorSettings, money: float, fo
     out.mkdir(parents=True, exist_ok=True)
     (out / "settings.json").write_text(json.dumps({
         "experiment": str(Path(exp_dir)), "settings": asdict(replace(settings, budget=0.0)), "money": float(money),
-        "follow_newest": follow_newest, "created": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2, default=str))
+        "follow_newest": follow_newest, "created": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2, default=str), encoding="utf-8")
     (out / "state.json").write_text(json.dumps({"cash": float(money), "shares": {}, "last_decision": None,
-                                                "last_marked": None}))
+                                                "last_marked": None}), encoding="utf-8")
     return out
 
 
@@ -154,7 +154,7 @@ def step(name: str, exp_dir: Path | None = None, force: bool = False) -> dict:
                           "(python -m stockml.daily does it)")
     else:
         report["note"] = f"next decision after {s.horizon_days - waited} more trading day(s)"
-    (out / "state.json").write_text(json.dumps(state, default=str))
+    (out / "state.json").write_text(json.dumps(state, default=str), encoding="utf-8")
     return report
 
 

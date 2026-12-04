@@ -47,7 +47,7 @@ def launch(cfg: PortfolioConfig) -> None:
         (out / old).unlink(missing_ok=True)
     write_progress(out, "starting", 0, 1)
     pid = jobs.launch(["-m", "stockml.portfolio", "--exp-dir", str(exp_dir), *cfg.to_cli()], out / "run.log")
-    (out / "job.json").write_text(json.dumps({"pid": pid}))
+    (out / "job.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
     st.session_state.setdefault("watched_portfolios", []).append(cfg.name)
 
 
@@ -105,10 +105,10 @@ def progress_panel() -> None:
             if head[1].button("⏹ Stop", key=f"stop_{n}", width="stretch"):
                 jobs.stop_process(loaders.read_json(out / "job.json", {}).get("pid"))
                 write_progress(out, "failed", 0, 1)
-                (out / "error.txt").write_text("Stopped by you.")
+                (out / "error.txt").write_text("Stopped by you.", encoding="utf-8")
                 st.rerun()
         else:
-            message = ((out / "error.txt").read_text() if (out / "error.txt").exists() else
+            message = ((out / "error.txt").read_text(encoding="utf-8") if (out / "error.txt").exists() else
                        "The process ended without finishing (the dashboard or computer was restarted?).")
             head[0].error(f"**{n}** {'failed' if state == 'failed' else 'stopped'}: {message}")
             if head[1].button("🗑 Remove", key=f"remove_{n}", width="stretch",

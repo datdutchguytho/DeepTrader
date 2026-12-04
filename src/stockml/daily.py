@@ -34,7 +34,7 @@ def update_dataset(name: str) -> None:
     """Download the dataset's tickers again up to today (Yahoo datasets only)."""
     from stockml.data import datasets
 
-    meta = json.loads((datasets.dataset_dir(name) / "meta.json").read_text())
+    meta = json.loads((datasets.dataset_dir(name) / "meta.json").read_text(encoding="utf-8"))
     if meta.get("source") != "yahoo":
         print(f"Dataset {name} comes from {meta.get('source')}: only Yahoo datasets are updated automatically. "
               "For Stooq, download a new zip and import it again on the Data page.", flush=True)
@@ -53,7 +53,7 @@ def retrain(exp_dir: Path) -> Path:
     new = exp_dir.parent / f"{base}_{datetime.now():%Y%m%d_%H%M%S}"
     config = new.with_suffix(".yaml")
     from stockml.config import config_to_yaml
-    config.write_text(config_to_yaml(cfg))
+    config.write_text(config_to_yaml(cfg), encoding="utf-8")
     print(f"Retraining {', '.join(cfg.models)} into {new} ...", flush=True)
     subprocess.run([sys.executable, "-m", "stockml.run", "--config", str(config), "--exp-dir", str(new)],
                    check=True)
@@ -74,7 +74,7 @@ def main() -> None:
     print(f"=== {time.strftime('%Y-%m-%d %H:%M')} daily run: {', '.join(args.paper)}", flush=True)
     trained: dict[str, Path] = {}
     for name in args.paper:
-        info = json.loads((paper.folder(name) / "settings.json").read_text())
+        info = json.loads((paper.folder(name) / "settings.json").read_text(encoding="utf-8"))
         exp_dir = paper.experiment_for(info)
         if args.update or args.retrain:
             from stockml.config import load_config

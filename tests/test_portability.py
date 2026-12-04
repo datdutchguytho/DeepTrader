@@ -1,0 +1,67 @@
+"""Things that break only on Windows (or macOS) and are cheap to check everywhere."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _text_io_without_encoding(path: Path) -> list[int]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+        if name not in ("read_text", "write_text", "open") or any(k.arg == "encoding" for k in node.keywords):
+            continue
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in (
+                "zipfile", "tarfile", "Image", "webbrowser", "gzip", "os", "io", "archive", "zf"):
+            continue
+        if name == "open":
+            modes = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            modes += [k.value.value for k in node.keywords if k.arg == "mode" and isinstance(k.value, ast.Constant)]
+            if any("b" in m for m in modes):
+                continue
+        lines.append(node.lineno)
+    return lines
+
+
+def test_text_files_are_read_and_written_as_utf8():
+    """Windows defaults to cp1252: docs with "→" or "≈" fail to load, logs fail to write."""
+    missing = {str(p.relative_to(ROOT)): lines for p in [*ROOT.glob("src/**/*.py"), *ROOT.glob("app/**/*.py")]
+               if (lines := _text_io_without_encoding(p))}
+    assert not missing, f"add encoding=\"utf-8\" at: {missing}"
+
+
+def test_jobs_start_watch_and_stop(tmp_path):
+    import time
+
+    from stockml import jobs
+
+    log = tmp_path / "job.log"
+    pid = jobs.launch(["-c", "import time; print('héllo → ≈', flush=True); time.sleep(30)"], log)
+    deadline = time.time() + 20
+    while "héllo" not in jobs.tail(log) and time.time() < deadline:
+        time.sleep(0.1)
+    assert jobs.is_alive(pid)
+    assert "héllo → ≈" in jobs.tail(log)
+    jobs.stop(pid)
+    deadline = time.time() + 20
+    while jobs.is_alive(pid) and time.time() < deadline:
+        time.sleep(0.1)
+    assert not jobs.is_alive(pid)
+    assert not jobs.is_alive(None) and not jobs.is_alive(99_999_999)
+
+
+def test_replace_file_overwrites(tmp_path):
+    from stockml.jobs import replace_file
+
+    target, tmp = tmp_path / "status.json", tmp_path / "status.tmp"
+    target.write_text("old", encoding="utf-8")
+    tmp.write_text("new", encoding="utf-8")
+    replace_file(tmp, target)
+    assert target.read_text(encoding="utf-8") == "new" and not tmp.exists()

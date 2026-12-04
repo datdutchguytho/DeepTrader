@@ -138,12 +138,12 @@ with tab_stooq:
                 folder = datasets.dataset_dir(name)
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0, "total": 1,
-                                                                          "source": "stooq"}))
+                                                                          "source": "stooq"}), encoding="utf-8")
                 pid = jobs.launch(["-m", "stockml.data.datasets", "stooq", "--name", name, "--zip", str(resolved),
                                    "--top", str(top), "--start", str(start), "--end", str(end),
                                    "--min-price", str(min_price), "--categories", *chosen_folders],
                                   folder / "download.log")
-                (folder / "job.json").write_text(json.dumps({"pid": pid}))
+                (folder / "job.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
                 st.success(f"Import of **{name}** started. Progress is shown on the **Your datasets** tab.")
     st.caption("From a terminal: `python -m stockml.data.datasets stooq --name us_top1000 "
                "--zip ~/Downloads/d_us_txt.zip --top 1000 --start 2005-01-01`")
@@ -180,11 +180,11 @@ with tab_download:
         else:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "progress.json").write_text(json.dumps({"state": "downloading", "done": 0,
-                                                              "total": len(tickers), "source": "yahoo"}))
+                                                              "total": len(tickers), "source": "yahoo"}), encoding="utf-8")
             pid = jobs.launch(["-m", "stockml.data.datasets", "download", "--name", name,
                                "--start", str(start), "--end", str(end), "--tickers", *tickers],
                               folder / "download.log")
-            (folder / "job.json").write_text(json.dumps({"pid": pid}))
+            (folder / "job.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
             st.success(f"Download of **{name}** started in the background. Progress is shown on the "
                        "**Your datasets** tab (you can leave this page).")
             time.sleep(1)

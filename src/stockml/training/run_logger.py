@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from stockml.jobs import replace_file
 
 
 def _jsonable(value: Any) -> Any:
@@ -45,7 +46,7 @@ class RunLogger:
         self.started = time.time()
         if fresh_logs:  # a model run starts with empty training curves and no old requests
             for name in ("epochs.jsonl", "steps.jsonl"):
-                (self.dir / name).write_text("")
+                (self.dir / name).write_text("", encoding="utf-8")
             for name in (FINISH_FILE, SKIP_FILE):
                 (self.dir / name).unlink(missing_ok=True)
 
@@ -68,8 +69,8 @@ class RunLogger:
 
     def save_json(self, name: str, obj: Any) -> None:
         tmp = self.dir / f".{name}.tmp"
-        tmp.write_text(json.dumps(obj, indent=2, default=_jsonable))
-        tmp.replace(self.dir / name)  # atomic: the dashboard never reads half a file
+        tmp.write_text(json.dumps(obj, indent=2, default=_jsonable), encoding="utf-8")
+        replace_file(tmp, self.dir / name)  # atomic: the dashboard never reads half a file
 
     def save_frame(self, name: str, frame: pd.DataFrame) -> None:
         frame.to_parquet(self.dir / name)
@@ -79,6 +80,6 @@ class RunLogger:
             np.savez_compressed(self.dir / name, **arrays)
 
     def _append(self, name: str, values: dict[str, Any]) -> None:
-        with open(self.dir / name, "a") as f:
+        with open(self.dir / name, "a", encoding="utf-8") as f:
             f.write(json.dumps({k: _jsonable(v) for k, v in values.items()}) + "\n")
             f.flush()
