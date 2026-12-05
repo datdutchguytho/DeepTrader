@@ -430,6 +430,9 @@ with tab_results:
     config = loaders.read_json(out / "config.json", {})
     daily = as_portfolios(frame(out / "daily.parquet"))
     singles = summary.get("models_alone", [])
+    for model, why in (summary.get("skipped_alone") or {}).items():
+        st.caption(f"**{model}** was not tested alone: {why}, after this backtest's start. Forecast the whole "
+                   "period (a larger *max_days* for Chronos/Kronos) to compare it.")
     benchmarks = summary.get("benchmarks", [])
     simple = [k for k in summary["strategies"] if k not in singles and k not in benchmarks and k != "optimised"]
     strategies = {("blend" if k == "optimised" else k): v for k, v in summary["strategies"].items()}

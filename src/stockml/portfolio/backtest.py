@@ -423,6 +423,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     # Each one is saved like the blend: returns, costs, value, positions, cash, predicted risk
     # (columns ``<model>_<what>``) and its holdings (``portfolio`` column of weights.parquet).
     ic_single, extras = {}, {"optimised": _extras(blend, cfg)}
+    skipped: dict[str, str] = {}             # models alone that could not be tested over these dates
     holdings = [{**h, "portfolio": "optimised"} for h in holdings]
     for model in singles:
         if list(s.models) == [model]:            # the blend is this model: same result
@@ -433,6 +434,16 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
         else:
             alone = replace(s, models=[model])
             ctx = Context(exp_dir, alone, splits=(cfg.split,))
+            covered = ctx.signal.dropna(how="all").index
+            if not dates.isin(covered).all():   # e.g. Chronos/Kronos forecast only the last max_days
+                first = covered.min() if len(covered) else None
+                print(f"  {model} alone: skipped, it has forecasts only "
+                      + (f"from {first.date()}" if first is not None else "for none of these days")
+                      + f" and the backtest starts {dates[0].date()}. Forecast the whole {cfg.split} period "
+                        "(e.g. a larger max_days) to compare it.", flush=True)
+                skipped[model] = f"forecasts from {first.date()}" if first is not None else "no forecasts"
+                progress.done += n_decisions
+                continue
             ic_single[model] = {"next_day": ctx.ic_next_day, "holding_period": ctx.cumulative_ic}
             forecasts[model] = []
             part, part_holdings = replay(ctx, alone, dates, cfg, rates, progress, model, verbose=False,
@@ -483,7 +494,8 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
 
     years = len(daily) / TRADING_DAYS
     summary = {"ic_validation": context.ic_next_day, "ic_holding_period": context.cumulative_ic,
-               "ic_used": context.cumulative_ic, "ic_single": ic_single, "models_alone": singles,
+               "ic_used": context.cumulative_ic, "ic_single": ic_single,
+               "models_alone": [m for m in singles if m not in skipped], "skipped_alone": skipped,
                "blend": list(s.models), "auto_selected": selection is not None,
                "blend_weights": context.blend_weights,
                "strategies": {}, "extras": extras}

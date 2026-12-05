@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.11
+
+- Fixed: a backtest that also tests each model alone failed with `KeyError: Timestamp(...)` when a model had forecasts for only part of the period (Chronos and Kronos with a small `max_days`). Such a model is now skipped as "alone" with a note in the log and on the Results tab (`skipped_alone` in the summary).
+- Fixed: in a blend, on days one model has no forecast the other models now carry the signal; before, the blend had no signal at all on those days.
+
 ## 0.6.10
 
 - Fixed: since 0.6.7 the backtest's Progress panel no longer refreshed itself, so a started backtest looked like nothing was happening until the page reloaded. It refreshes every 2 seconds again (a test guards this), and a new backtest is listed at once.

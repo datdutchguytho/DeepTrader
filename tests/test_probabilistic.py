@@ -702,3 +702,19 @@ def test_luck_figures():
     assert lk["best_day"] == 10
     assert abs((1 + lk["total_return"]) / (1 + lk["without_best_day"]) - 1.44) < 1e-9
     assert list(lk["top_winners"]) == ["CAPR", "AAA"] and list(lk["top_losers"]) == ["BBB"]
+
+
+def test_blend_with_a_model_that_forecast_part_of_the_period():
+    """Days one model lacks (Chronos with max_days): the others carry the blend."""
+    import numpy as np
+    import pandas as pd
+
+    from stockml.portfolio.signals import weighted_mean
+
+    days = pd.bdate_range("2024-01-01", periods=10)
+    full = pd.DataFrame(np.arange(30.0).reshape(10, 3), index=days, columns=list("ABC"))
+    short = full.iloc[-3:] * 0 + 1.0
+    mean = weighted_mean([full, short], [1.0, 1.0])
+    assert mean.index.equals(days) and mean.notna().all().all()
+    assert (mean.iloc[:7] == full.iloc[:7]).all().all()          # only the full model there
+    assert (mean.iloc[-1] == (full.iloc[-1] + 1) / 2).all()

@@ -41,6 +41,14 @@ def rank_zscore(wide: pd.DataFrame) -> pd.DataFrame:
 
 def weighted_mean(parts: list[pd.DataFrame], weights: list[float]) -> pd.DataFrame:
     """Weighted average of (date x ticker) tables; where a table is missing, the others share."""
+    # Same days and stocks first: otherwise adding tables with different dates (a model that
+    # forecast only part of the period, like Chronos with max_days) gives NaN on every day
+    # that one of them lacks, instead of the others sharing.
+    index = parts[0].index
+    columns = parts[0].columns
+    for part in parts[1:]:
+        index, columns = index.union(part.index), columns.union(part.columns)
+    parts = [part.reindex(index=index, columns=columns) for part in parts]
     total = sum(p.fillna(0) * w for p, w in zip(parts, weights))
     present = sum(p.notna().astype(float) * w for p, w in zip(parts, weights))
     exists = sum(p.notna().astype(int) for p in parts) > 0
