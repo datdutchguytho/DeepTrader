@@ -88,3 +88,15 @@ def test_run_command_line_overrides(tmp_path):
     saved = json.loads((exp / "config.json").read_text(encoding="utf-8"))
     assert saved["train"]["epochs"] == 60 and saved["train"]["patience"] == 15
     assert "awake" in result.stdout
+
+
+def test_backtest_time_estimate_matches_what_was_seen():
+    """A 2000-stock probabilistic backtest of 9 models took ~22 min per decision (~44 h): warn first."""
+    from dataclasses import replace
+
+    from stockml.portfolio.config import PortfolioConfig, estimated_seconds
+
+    slow = PortfolioConfig(models=[f"m{i}" for i in range(9)], method="probabilistic", candidates=2000,
+                           rebalance_every=21, last_days=252, each_model=True, scenarios=1000)
+    assert 20 * 3600 < estimated_seconds(slow) < 80 * 3600
+    assert estimated_seconds(replace(slow, candidates=200, each_model=False)) < 15 * 60

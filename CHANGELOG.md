@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.5 (2026-12-05)
+
+* **Backtest time estimate**: before starting a backtest that may take more than two hours, the
+  Strategy Backtest page says how long (decisions × portfolios × optimisations, measured: one
+  probabilistic optimisation takes ~2.5 s over 200 stocks, ~140 s over 2000) and what makes it
+  faster; *Run anyway* or *Change settings*. The Trade Advisor warns when *Stocks considered*
+  is above 500 with the probabilistic method.
+
 ## 0.6.4 (2026-12-04)
 
 * **Big datasets start fast**: the features are computed once per experiment and saved

@@ -152,6 +152,10 @@ max_weight = c[1].number_input("Max weight per stock", 0.01, 1.0, defaults.max_w
                                help=spec["max_weight"])
 candidates = c[2].number_input("Stocks considered", 10, 2000, defaults.candidates, step=50, help=spec["candidates"])
 min_trade = c[3].number_input("Skip trades below", 0.0, 1e6, 0.0, step=50.0, help=spec["min_trade"])
+if method == "probabilistic" and candidates > 500:
+    st.caption(f"⏳ {int(candidates):,} stocks with the probabilistic method: *Optimise* may take "
+               f"{max(1, round(2.5 * (candidates / 200) ** 1.75 * 8 / 60))} minutes or more. 200 is usually "
+               "enough: the portfolio is picked from the best-ranked stocks anyway.")
 c = st.columns(4)
 default_rate = current_rate("ecb") if preset.get("cash_interest") == "ecb" else 0.0
 cash_rate = c[3].number_input("Interest on cash (% per year)", 0.0, 20.0, round(default_rate * 100, 2), step=0.25,

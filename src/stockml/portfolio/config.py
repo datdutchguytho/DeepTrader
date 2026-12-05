@@ -98,3 +98,23 @@ class PortfolioConfig:
         """The Optimiser settings this backtest replays."""
         shared = {k: v for k, v in self.to_dict().items() if k in AdvisorSettings.__dataclass_fields__}
         return AdvisorSettings(**{**shared, "horizon_days": self.rebalance_every})
+
+
+def estimated_seconds(cfg: "PortfolioConfig", test_days: int = 252) -> float:
+    """Rough running time of a backtest: decisions x optimisations x time per optimisation.
+
+    Measured on a laptop CPU: the probabilistic method's CVaR optimisation over 1000 scenarios
+    takes ~2.5 s with 200 stocks and ~140 s with 2000 (it grows faster than the square of the
+    stocks considered); about 8 optimisations per decision (the choices compared, the
+    cost-aware re-optimisation). The deterministic method is ~20x faster.
+    """
+    import math
+
+    days = cfg.last_days or test_days
+    decisions = math.ceil(days / max(cfg.rebalance_every, 1)) + 1
+    portfolios = 1 + (len(cfg.models) if cfg.each_model and len(cfg.models) > 1 else 0)
+    stocks = max(cfg.candidates, 10)
+    per_solve = 2.5 * (stocks / 200) ** 1.75 * (cfg.scenarios / 1000)
+    if cfg.method != "probabilistic":
+        per_solve /= 20
+    return decisions * portfolios * 8 * per_solve

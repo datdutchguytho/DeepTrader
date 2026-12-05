@@ -17,7 +17,7 @@ from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
 from stockml.portfolio.backtest import write_progress
 from stockml.portfolio import overfitting
-from stockml.portfolio.config import PortfolioConfig
+from stockml.portfolio.config import PortfolioConfig, estimated_seconds
 from stockml.portfolio.rates import BROKERS
 
 page_setup("Strategy Backtest", "💼", "How would the Trade Advisor's decisions have done in the past? Starts with "
@@ -241,7 +241,7 @@ with tab_new:
         elif method == "probabilistic" and not with_distribution:
             st.error("The probabilistic method needs a distribution model (e.g. garch) in this experiment.")
         else:
-            launch(PortfolioConfig(
+            pending = PortfolioConfig(
                 name=name, models=models, auto_select=auto_select, split=split, last_days=last_days, benchmarks=benchmark_choice,
                 each_model=each_model, rebalance_every=rebalance_every, method=method, budget=budget,
                 cost_bps=cost_bps, fee_per_trade=fee, max_volatility=max_vol, max_cvar=max_cvar,
@@ -251,7 +251,31 @@ with tab_new:
                 whole_shares=whole_shares, candidates=int(candidates),
                 vol_model=vol_model if method == "probabilistic" else "",
                 mean_model=mean_model if method == "probabilistic" and mean_model != "blended scores" else "",
-                risk_model=risk_model, confidence=confidence, min_trade=min_trade, blend_weights=blend_weights))
+                risk_model=risk_model, confidence=confidence, min_trade=min_trade, blend_weights=blend_weights)
+            if estimated_seconds(pending) > 2 * 3600:
+                st.session_state["bt_pending"] = pending      # ask first: see below
+            else:
+                launch(pending)
+    pending = st.session_state.get("bt_pending")
+    if pending is not None:
+        seconds = estimated_seconds(pending)
+        portfolios = 1 + (len(pending.models) if pending.each_model and len(pending.models) > 1 else 0)
+        st.warning(
+            f"**This backtest may take about {format_duration(seconds)}** (rough estimate). The models are "
+            f"already trained; the time goes into building the portfolio at every decision: "
+            f"{portfolios} portfolio(s) × every {pending.rebalance_every} days, each choosing among "
+            f"{pending.candidates:,} stocks" + (f" with {pending.scenarios:,} simulated outcomes"
+                                                if pending.method == "probabilistic" else "") + ". "
+            "Faster: **Stocks considered 200** (the default; the best-ranked stocks, and the chosen ones are "
+            "almost always among them; ~50x faster than 2000), untick *Also test each model alone*, or use "
+            "the deterministic method.")
+        c = st.columns([1, 1, 3])
+        if c[0].button("Run anyway", key="bt_run_anyway"):
+            del st.session_state["bt_pending"]
+            launch(pending)
+        if c[1].button("Change settings", key="bt_change"):
+            del st.session_state["bt_pending"]
+            st.rerun()
     st.caption("Monthly rebalancing over a year = 12 decisions (seconds). Daily = 252 decisions: a few minutes, "
                "longer with the probabilistic method; each model tested alone adds the same again. From a "
                "terminal: `python -m stockml.portfolio --help`.")
