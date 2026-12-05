@@ -231,6 +231,7 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
     next_close = close.shift(-1).fillna(close)
     shares, cash, accrued = pd.Series(dtype=float), float(cfg.budget), 0.0
     rows, holdings, ex_ante_vol = [], [], np.nan
+    earned: dict[str, float] = {}                  # money made (or lost) on each stock, start to end
     days_to_next = pd.Series(dates[1:].append(dates[-1:] + pd.Timedelta(days=1)) - dates, index=dates).dt.days
     pending = None                                 # the last decision's forecast, waiting for the outcome
     from stockml.data.survivorship import ended
@@ -283,6 +284,12 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
         interest = max(cash, 0.0) * float(rates.loc[date]) / 365 * int(days_to_next.loc[date])
         accrued += interest
         value_next = float((shares * price_next.reindex(shares.index)).sum()) + cash + accrued
+        gains = (shares * (price_next.reindex(shares.index) - price.reindex(shares.index))).fillna(0.0)
+        for ticker, gain in gains.items():
+            earned[ticker] = earned.get(ticker, 0.0) + float(gain)
+        biggest = gains.abs().idxmax() if len(gains) else None
+        row["best_stock"] = biggest or ""            # the stock that moved the portfolio most that day
+        row["best_stock_gain"] = float(gains[biggest]) / value if biggest is not None and value > 0 else 0.0
         row["net"] = value_next / value - 1
         row["gross"] = (value_next + row["fees"]) / value - 1
         row["value"], row["interest"] = value_next, interest
@@ -296,7 +303,9 @@ def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, r
         if pending is not None and ((i + 1) % cfg.rebalance_every == 0 or i == len(dates) - 1):
             forecasts.append(_scored(pending, value_next / pending["value"] - 1))
             pending = None
-    return pd.DataFrame(rows), holdings
+    frame = pd.DataFrame(rows)
+    frame.attrs["earned"] = earned
+    return frame, holdings
 
 
 def _scored(forecast: dict, realised: float) -> dict:
@@ -333,7 +342,7 @@ def calibration_summary(calibration: pd.DataFrame) -> dict[str, dict]:
 
 
 PER_PORTFOLIO = ("net", "gross", "turnover", "cost", "trades", "value", "fees", "interest", "positions",
-                 "cash_share", "ex_ante_vol", "top10_share", "delisted")
+                 "cash_share", "ex_ante_vol", "top10_share", "delisted", "best_stock", "best_stock_gain")
 
 
 def _extras(part: pd.DataFrame, cfg: PortfolioConfig) -> dict[str, float]:
@@ -343,7 +352,28 @@ def _extras(part: pd.DataFrame, cfg: PortfolioConfig) -> dict[str, float]:
             "average_cash": float(part["cash_share"].mean()),
             "average_positions": float(part["positions"].mean()),
             "predicted_volatility": float(part["ex_ante_vol"].mean() * np.sqrt(TRADING_DAYS)),
-            "realised_volatility": float(part["net"].std() * np.sqrt(TRADING_DAYS))}
+            "realised_volatility": float(part["net"].std() * np.sqrt(TRADING_DAYS)),
+            **luck(part["net"].to_numpy(), part.attrs.get("earned", {}))}
+
+
+def luck(net: np.ndarray, earned: dict[str, float] | None = None) -> dict:
+    """How much of the result rests on a few days or a few stocks.
+
+    The return with the best day (and the best 5 days) taken out, and the stocks that made and
+    lost the most money. A result that disappears without one day, or that comes from one stock,
+    is a lucky hit rather than a repeatable edge."""
+    net = np.asarray(net, dtype=float)
+    growth = float(np.prod(1 + net))
+    best = np.sort(net)[::-1]
+    out = {"total_return": growth - 1,
+           "without_best_day": growth / (1 + best[0]) - 1 if len(best) else float("nan"),
+           "without_best_5_days": growth / float(np.prod(1 + best[:5])) - 1 if len(best) else float("nan"),
+           "best_day": int(np.argmax(net)) if len(net) else -1}
+    if earned:
+        ranked = sorted(earned.items(), key=lambda kv: kv[1])
+        out["top_winners"] = {k: v for k, v in ranked[::-1][:5] if v > 0}
+        out["top_losers"] = {k: v for k, v in ranked[:5] if v < 0}
+    return out
 
 
 def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:

@@ -689,3 +689,16 @@ def test_in_money_against_spy(tmp_path, monkeypatch):
     assert len(value) == 6 and abs(value.iloc[-1] - 1000 * 1.01 ** 6) < 1e-6
     daily["SPY_net"] = 0.02                                        # the backtest's own column wins
     assert abs(benchmark_in_money(daily, "SPY", 1000).iloc[-1] - 1000 * 1.02 ** 6) < 1e-6
+
+
+def test_luck_figures():
+    """One huge day: the return without it, and which stock made the money."""
+    import numpy as np
+
+    from stockml.portfolio.backtest import luck
+
+    net = np.r_[np.full(10, 0.01), 0.44, np.full(10, -0.005)]
+    lk = luck(net, {"CAPR": 3000.0, "AAA": 50.0, "BBB": -120.0})
+    assert lk["best_day"] == 10
+    assert abs((1 + lk["total_return"]) / (1 + lk["without_best_day"]) - 1.44) < 1e-9
+    assert list(lk["top_winners"]) == ["CAPR", "AAA"] and list(lk["top_losers"]) == ["BBB"]

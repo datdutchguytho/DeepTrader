@@ -15,7 +15,7 @@ from stockml.timefmt import format_duration
 from stockml.data import benchmarks as bench
 from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
-from stockml.portfolio.backtest import ALWAYS_COMPARE, benchmark_in_money, seconds_left, write_progress
+from stockml.portfolio.backtest import ALWAYS_COMPARE, benchmark_in_money, luck as luck_figures, seconds_left, write_progress
 from stockml.portfolio import overfitting
 from stockml.portfolio.config import PortfolioConfig, estimated_seconds
 from stockml.portfolio.rates import BROKERS
@@ -76,6 +76,45 @@ def finish_text(progress: dict) -> str:
     if left < 30:
         return " · almost done"
     return f" · about {format_duration(left)} left, done around{day} {finish:%H:%M}{rough}"
+
+
+def luck_check(who: str, e: dict, spy) -> None:
+    """How much of the result rests on one day or one stock (see backtest.luck)."""
+    net = daily[f"{who}_net"].to_numpy()
+    lk = luck_figures(net)
+    day = daily["date"].iloc[lk["best_day"]]
+    stock = daily[f"{who}_best_stock"].iloc[lk["best_day"]] if f"{who}_best_stock" in daily else ""
+    st.markdown("##### How much of this is luck?")
+    c = st.columns(4)
+    c[0].metric("Return", f"{lk['total_return']:+.0%}")
+    c[1].metric("Without the best day", f"{lk['without_best_day']:+.0%}",
+                help="The same backtest with its single best day set to zero.")
+    c[2].metric("Without the best 5 days", f"{lk['without_best_5_days']:+.0%}",
+                help="With its 5 best days set to zero (out of ~252 in a year).")
+    c[3].metric("Best day", f"{net[lk['best_day']]:+.1%}", f"{pd.Timestamp(day):%d %b %Y}"
+                + (f" · mostly {stock}" if stock else ""), delta_color="off")
+    spy_total = float(spy.iloc[-1]) / e["start_value"] - 1 if spy is not None else None
+    share = 1 - (1 + lk["without_best_day"]) / (1 + lk["total_return"]) if lk["total_return"] > 0 else 0
+    verdict = []
+    if lk["total_return"] > 0 and share > 0.3:
+        verdict.append(f"**{share:.0%} of the growth came from one day.** That is a lucky hit, not something "
+                       "to expect again")
+    if spy_total is not None and lk["without_best_5_days"] < spy_total:
+        verdict.append(f"without its 5 best days it is behind SPY ({spy_total:+.0%})")
+    winners, losers = e.get("top_winners", {}), e.get("top_losers", {})
+    if winners:
+        made = e["end_value"] - e["start_value"]
+        top, money = next(iter(winners.items()))
+        if made > 0 and money / made > 0.3:
+            verdict.append(f"{top} alone made {money:,.0f} of the {made:,.0f} profit ({money / made:.0%})")
+        st.caption("Made the most: " + ", ".join(f"{k} {v:+,.0f}" for k, v in winners.items())
+                   + (" · lost the most: " + ", ".join(f"{k} {v:+,.0f}" for k, v in losers.items()) if losers else ""))
+    if verdict:
+        text = "; ".join(verdict)
+        st.warning(text[0].upper() + text[1:] + ". Judge the strategy on the return without those days and on the "
+                   "*after all trials* chance above, not on the headline number.")
+    else:
+        st.caption("No single day or stock carries the result: a better sign than a high return alone.")
 
 
 def progress_panel() -> None:
@@ -322,7 +361,8 @@ with tab_new:
 
 
 # ------------------------------------------------------------------------ results --
-MONEY_COLUMNS = ("value", "fees", "interest", "positions", "cash_share", "ex_ante_vol", "top10_share")
+MONEY_COLUMNS = ("value", "fees", "interest", "positions", "cash_share", "ex_ante_vol", "top10_share",
+                 "best_stock", "best_stock_gain")
 
 
 def as_portfolios(daily: pd.DataFrame) -> pd.DataFrame:
@@ -399,10 +439,15 @@ with tab_results:
     everything = ["blend", *singles, *simple, *benchmarks]
     describe = {"blend": f"blend ({len(blend_models)} model{'s' if len(blend_models) > 1 else ''})",
                 "top": "top (equal weights, blended signal)", "equal_weight": "equal weight (all stocks)"}
-    shown = st.pills("Show", everything, selection_mode="multi", default=everything, key=f"show_{name}",
+    # top and equal weight are simple yardsticks, off by default: with a small budget, equal weight
+    # buys every stock (thousands of fixed fees on day 1) and squashes the charts.
+    shown = st.pills("Show", everything, selection_mode="multi",
+                     default=[n for n in everything if n not in simple], key=f"show_{name}",
                      format_func=lambda n: describe.get(n, f"{n} alone" if n in singles else n),
                      help="Click to switch a portfolio on or off in every table and chart below. The models "
-                          "*alone* went through the same Trade Advisor, costs and rebalancing as the blend.")
+                          "*alone* went through the same Trade Advisor, costs and rebalancing as the blend. "
+                          "*top* and *equal weight* are simple yardsticks, off at first: equal weight buys every "
+                          "stock, so with a fixed fee per trade it pays thousands of fees on the first day.")
     shown = [n for n in everything if n in (shown or [])]
     if not singles:
         st.caption("This backtest did not test each model alone. Tick *Also test each model alone* on the New "
@@ -555,6 +600,9 @@ with tab_results:
                 c[3].metric(f"Days ahead of {ALWAYS_COMPARE}", f"{ahead:.0%}",
                             help="Share of the days on which this portfolio was worth more than the same money "
                                  "in SPY (before interest on cash).")
+
+        if f"{who}_net" in daily:
+            luck_check(who, e, spy)
 
     # ---------------------------------------------------------------- charts --
     st.markdown("#### Charts")

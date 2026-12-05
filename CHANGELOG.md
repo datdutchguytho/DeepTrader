@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.9
+
+- Strategy Backtest → Results → *In money* → **How much of this is luck?**: the return without the best day and without the best 5 days, the best day with the stock that moved the portfolio most, and the stocks that made and lost the most money. A warning when one day carries more than 30% of the growth, when one stock made more than 30% of the profit, or when the result falls behind SPY without its 5 best days. Works for older backtests too (the stock names only for backtests run with this version).
+- Backtests save, per day, the stock that moved each portfolio most (`<portfolio>_best_stock`, `_best_stock_gain`) and the money made per stock (`top_winners`, `top_losers` in the summary).
+
+## 0.6.9
+
+- Strategy Backtest → Results: *top* and *equal weight* are off by default under *Show* (click to add them). Equal weight buys every stock, so with a fixed fee per trade it pays thousands of fees on day 1 (-26% with 10,000 and ~2,700 stocks), which squashed the charts.
+
 ## 0.6.8
 
 - Strategy Backtest → Results → *In money*: a row against the S&P 500 for the chosen portfolio: the same start money in SPY, the difference in money and in percentage points, the difference per year, and the share of days the portfolio was ahead. Older backtests get it too (from the saved SPY prices, in your currency).
