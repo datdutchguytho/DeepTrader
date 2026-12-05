@@ -31,7 +31,7 @@ import pandas as pd
 from stockml.portfolio.advisor import Context, Trader, outlook, simulate
 from stockml.portfolio.rates import cash_rates
 from stockml.portfolio.selection import select_models
-from stockml.portfolio.config import PortfolioConfig
+from stockml.portfolio.config import PortfolioConfig, estimated_seconds
 from stockml.jobs import replace_file
 
 TRADING_DAYS = 252
@@ -147,14 +147,43 @@ def simple_target(signal: pd.Series, top_frac: float, which: str) -> pd.Series:
 
 
 class Progress:
-    """Writes progress.json for the page's progress bar."""
+    """Writes progress.json for the page's progress bar and its time left.
 
-    def __init__(self, out: Path, total: int):
+    The time per decision is measured on the decisions computed so far (a model whose portfolio
+    equals the blend is skipped, not computed, so it does not count); until a few are done the
+    rough estimate from the settings stands in.
+    """
+
+    def __init__(self, out: Path, total: int, estimate: float = float("nan")):
         self.out, self.total, self.done, self.started = out, max(total, 1), 0, time.time()
+        self.computed, self.estimate = 0, estimate
 
     def step(self, label: str = "") -> None:
         self.done += 1
-        write_progress(self.out, "running", self.done, self.total, time.time() - self.started, label)
+        self.computed += 1
+        elapsed = time.time() - self.started
+        write_progress(self.out, "running", self.done, self.total, elapsed, label,
+                       per_step=elapsed / self.computed if self.computed >= MEASURED_AFTER else None,
+                       estimate=self.estimate)
+
+
+MEASURED_AFTER = 3   # decisions before the measured pace replaces the estimate
+
+
+def seconds_left(progress: dict, now: float | None = None) -> float | None:
+    """Time left of a running backtest from its progress.json (None if unknown).
+
+    Measured pace x decisions left, minus the time since the last update (a decision can take
+    minutes); before the pace is measured, the estimate from the settings minus the time spent."""
+    now = time.time() if now is None else now
+    since = max(now - progress.get("updated", now), 0.0)
+    left = max(progress.get("total", 0) - progress.get("done", 0), 0)
+    if progress.get("per_step"):
+        return max(progress["per_step"] * left - since, 0.0)
+    estimate = progress.get("estimate")
+    if estimate is None or estimate != estimate:
+        return None
+    return max(estimate - progress.get("elapsed", 0.0) - since, 0.0)
 
 
 def replay(context: Context, s, dates: pd.DatetimeIndex, cfg: PortfolioConfig, rates: pd.Series,
@@ -323,7 +352,7 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
 
     singles = pool if cfg.each_model and len(pool) > 1 else []
     n_decisions = len(range(0, len(dates), cfg.rebalance_every))
-    progress = Progress(out, n_decisions * (1 + len(singles)))
+    progress = Progress(out, n_decisions * (1 + len(singles)), estimate=estimated_seconds(cfg, len(dates)))
 
     # 1. the blend: the portfolio this backtest is about
     forecasts = {"optimised": []}
@@ -439,8 +468,14 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     return out
 
 
-def write_progress(out: Path, state: str, done: int, total: int, elapsed: float = 0.0, label: str = "") -> None:
+def write_progress(out: Path, state: str, done: int, total: int, elapsed: float = 0.0, label: str = "",
+                   per_step: float | None = None, estimate: float | None = None) -> None:
     tmp = out / "progress.tmp"
-    tmp.write_text(json.dumps({"state": state, "done": done, "total": total, "elapsed": elapsed,
-                               "label": label, "updated": time.time()}), encoding="utf-8")
+    record = {"state": state, "done": done, "total": total, "elapsed": elapsed, "label": label,
+              "updated": time.time()}
+    if per_step is not None:
+        record["per_step"] = per_step
+    if estimate is not None and estimate == estimate:
+        record["estimate"] = estimate
+    tmp.write_text(json.dumps(record), encoding="utf-8")
     replace_file(tmp, out / "progress.json")

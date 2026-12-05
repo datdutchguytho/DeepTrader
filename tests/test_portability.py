@@ -100,3 +100,14 @@ def test_backtest_time_estimate_matches_what_was_seen():
                            rebalance_every=21, last_days=252, each_model=True, scenarios=1000)
     assert 20 * 3600 < estimated_seconds(slow) < 80 * 3600
     assert estimated_seconds(replace(slow, candidates=200, each_model=False)) < 15 * 60
+
+
+def test_backtest_time_left():
+    """Estimate first, then the measured pace; time since the last update counts down."""
+    from stockml.portfolio.backtest import seconds_left
+
+    assert seconds_left({"done": 0, "total": 10}) is None
+    assert seconds_left({"done": 1, "total": 10, "elapsed": 100, "estimate": 1000, "updated": 50}, now=60) == 890
+    measured = {"done": 4, "total": 10, "elapsed": 40, "per_step": 10.0, "estimate": 1000, "updated": 100}
+    assert seconds_left(measured, now=105) == 55
+    assert seconds_left(measured, now=1000) == 0

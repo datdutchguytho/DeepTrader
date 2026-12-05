@@ -15,7 +15,7 @@ from stockml.timefmt import format_duration
 from stockml.data import benchmarks as bench
 from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
-from stockml.portfolio.backtest import write_progress
+from stockml.portfolio.backtest import seconds_left, write_progress
 from stockml.portfolio import overfitting
 from stockml.portfolio.config import PortfolioConfig, estimated_seconds
 from stockml.portfolio.rates import BROKERS
@@ -65,6 +65,19 @@ def state_of(name: str) -> str:
 
 
 @st.fragment(run_every=2)
+def finish_text(progress: dict) -> str:
+    """' · about 1 h 20 min left, done around 13:05' (measured pace; '~' while still estimated)."""
+    left = seconds_left(progress)
+    if left is None:
+        return ""
+    finish = pd.Timestamp.now() + pd.Timedelta(seconds=left)
+    day = "" if finish.date() == pd.Timestamp.now().date() else finish.strftime(" %a")
+    rough = "" if progress.get("per_step") else " (rough estimate until a few decisions are done)"
+    if left < 30:
+        return " · almost done"
+    return f" · about {format_duration(left)} left, done around{day} {finish:%H:%M}{rough}"
+
+
 def progress_panel() -> None:
     """Every backtest of this experiment that is running or did not finish, refreshed every 2 seconds.
     When one that was started in this session finishes, the page reloads so the Results tab has it."""
@@ -99,7 +112,8 @@ def progress_panel() -> None:
             text = (f"**{n}**: preparing (loading forecasts and risk models) ..."
                     if progress.get("state") in ("starting", "preparing") else
                     f"**{n}**: decision {done_}/{total}" + (f" ({label})" if label else "")
-                    + (f", {format_duration(progress['elapsed'])}" if progress.get("elapsed") else ""))
+                    + (f", {format_duration(progress['elapsed'])}" if progress.get("elapsed") else "")
+                    + finish_text(progress))
             head[0].progress(min(done_ / total, 1.0), text=text)
             if head[1].button("⏹ Stop", key=f"stop_{n}", width="stretch"):
                 jobs.stop_process(loaders.read_json(out / "job.json", {}).get("pid"))

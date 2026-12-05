@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.7
+
+- Running backtests show the time left and when they will finish ("about 1 h 20 min left, done around 13:05"). After the first 3 decisions the pace is measured (time per decision so far × decisions left); before that the rough estimate from the settings stands in, marked as such.
+
 ## 0.6.6
 
 - The risk model ("Volatility and tails from") is no longer garch by default: both the Strategy Backtest and the Trade Advisor list the distribution models best first by their validation NLL and pick the best one, with each model's score shown in the picker. The engine does the same when `vol_model` is left empty. The test period stays untouched.
