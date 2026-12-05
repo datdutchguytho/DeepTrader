@@ -45,6 +45,8 @@ def launch(cfg: PortfolioConfig) -> None:
     for old in ("summary.json", "error.txt"):
         (out / old).unlink(missing_ok=True)
     write_progress(out, "starting", 0, 1)
+    # listed on the Progress panel at once, not only once the background process has started
+    (out / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
     pid = jobs.launch(["-m", "stockml.portfolio", "--exp-dir", str(exp_dir), *cfg.to_cli()], out / "run.log")
     (out / "job.json").write_text(json.dumps({"pid": pid}), encoding="utf-8")
     st.session_state.setdefault("watched_portfolios", []).append(cfg.name)
@@ -64,7 +66,6 @@ def state_of(name: str) -> str:
     return "running"
 
 
-@st.fragment(run_every=2)
 def finish_text(progress: dict) -> str:
     """' · about 1 h 20 min left, done around 13:05' (measured pace; '~' while still estimated)."""
     left = seconds_left(progress)
@@ -117,6 +118,7 @@ def luck_check(who: str, e: dict, spy) -> None:
         st.caption("No single day or stock carries the result: a better sign than a high return alone.")
 
 
+@st.fragment(run_every=2)
 def progress_panel() -> None:
     """Every backtest of this experiment that is running or did not finish, refreshed every 2 seconds.
     When one that was started in this session finishes, the page reloads so the Results tab has it."""
@@ -201,89 +203,123 @@ with tab_new:
         st.info("To compare with the S&P 500 or a world ETF, first save SPY / URTH / ACWI on the **Data** page "
                 "→ **📏 Benchmarks** tab; they then appear under *Compare with* below.")
 
-    broker = st.selectbox("Broker (fills in costs and interest)", list(BROKERS), key="broker",
-                          help="Trade Republic: €1 per order, the trading venue's spread, ECB deposit rate on cash.")
+    # Outside the form: these two change which settings are shown below.
+    c = st.columns(2)
+    broker = c[0].selectbox("Broker (fills in costs and interest)", list(BROKERS), key="broker",
+                            help="Trade Republic: €1 per order, the trading venue's spread, ECB deposit rate on cash.")
+    method = c[1].radio("Method", ["deterministic", "probabilistic"], horizontal=True, key="bt_method",
+                        help=help_of("method") + ". Deterministic: one expected return and a volatility limit "
+                             "(fast). Probabilistic: simulated outcomes from a risk model and a limit on the loss "
+                             "in the worst 5% (slower, uses the fat tails).")
     preset = BROKERS[broker]
     if preset.get("note"):
         st.caption(preset["note"])
+    probabilistic = method == "probabilistic"
+    # not shown for the other method: their defaults (unused by it)
+    max_vol, max_cvar, mean_model = defaults.max_volatility, defaults.max_cvar, "blended scores"
+    vol_model = with_distribution[0] if with_distribution else ""
 
     with st.form("portfolio_form"):
-        models = st.multiselect("Models to blend", rankers, default=[m for m in ("lightgbm", "gru", "cross_attention")
-                                                                     if m in rankers] or rankers[:1],
-                                help=help_of("models"))
-        c = st.columns(2)
-        auto_select = c[0].checkbox("Choose the blend automatically (validation period)", False,
-                                    help=help_of("auto_select") + ". The chosen models and the reasons are shown "
-                                         "on the Results tab. Only the validation period is used, so the test "
-                                         "period stays an honest check.")
-        each_model = c[1].checkbox("Also test each model alone (one extra backtest per model)", True,
-                                   help=help_of("each_model"))
-        c = st.columns(4)
-        benchmark_choice = c[0].multiselect("Compare with (benchmarks)", available,
-                                            default=[t for t in ("SPY", "URTH") if t in available],
-                                            help=help_of("benchmarks"))
-        periods = {"last year (252 days)": 252, "whole period": 0, "last 6 months (126 days)": 126,
-                   "last 3 months (63 days)": 63}
-        last_days = periods[c[1].selectbox("Backtest", list(periods), help=help_of("last_days"))]
-        split = c[2].selectbox("Period", ["test", "valid"], help=help_of("split"))
-        frequencies = {"monthly (21 days)": 21, "weekly (5 days)": 5, "daily": 1, "quarterly (63 days)": 63}
-        rebalance_every = frequencies[c[3].selectbox("Rebalance", list(frequencies), help=help_of("rebalance_every"))]
+        with st.container(border=True):
+            st.markdown("**1 · Models** — which forecasts drive the portfolio")
+            models = st.multiselect("Models to blend", rankers,
+                                    default=[m for m in ("lightgbm", "gru", "cross_attention") if m in rankers]
+                                    or rankers[:1], help=help_of("models"))
+            c = st.columns(3)
+            auto_select = c[0].checkbox("Choose the blend automatically (validation period)", False,
+                                        help=help_of("auto_select") + ". The chosen models and the reasons are "
+                                             "shown on the Results tab. Only the validation period is used, so "
+                                             "the test period stays an honest check.")
+            each_model = c[1].checkbox("Also test each model alone", True,
+                                       help=help_of("each_model") + ". One extra backtest per model.")
+            confidence = c[2].checkbox("MC-dropout confidence", False, help=help_of("confidence"))
+            weighting = {"ic": "by validation skill", "equal": "equally"}
+            blend_weights = st.columns(3)[0].selectbox("Weigh the models", list(weighting), format_func=weighting.get,
+                                                       help=help_of("blend_weights"))
 
-        c = st.columns(4)
-        budget = c[0].number_input("Start with (money)", 100.0, 1e9, defaults.budget, step=1000.0,
-                                   help=help_of("budget"))
-        cost_bps = c[1].number_input("Cost (bps of trade value)", 0.0, 200.0,
-                                     float(preset.get("cost_bps", defaults.cost_bps)),
-                                     help=help_of("cost_bps") + ". 10 bps = 0.1%.")
-        fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, float(preset.get("fee_per_trade",
-                                                                                    defaults.fee_per_trade)),
-                                help=help_of("fee_per_trade"))
-        min_trade = c[3].number_input("Skip trades below", 0.0, 1e6, defaults.min_trade, step=50.0,
-                                      help=help_of("min_trade"))
-        c = st.columns(4)
-        interest_modes = {"ecb": "ECB deposit rate (Trade Republic)", "fixed": "fixed rate", "none": "none"}
-        cash_interest = c[0].selectbox("Interest on cash", list(interest_modes), format_func=interest_modes.get,
-                                       index=list(interest_modes).index(preset.get("cash_interest", "none")),
-                                       help=help_of("cash_interest"))
-        cash_rate = c[1].number_input("Fixed rate (% per year)", 0.0, 20.0, 2.5, step=0.25,
-                                      help="only used with 'fixed rate'") / 100
-        delisting = c[2].number_input("Delisting return (%)", -100.0, 50.0, defaults.delisting_return * 100,
-                                      step=5.0, help=help_of("delisting_return")) / 100
-        home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, help_of("home_currency"),
-                                                      help_of("fx_cost_bps"), key=f"bt_{broker}")
-        equity_premium, premium_rate, max_cash = ui.growth_controls(
-            st.columns(4), help_of("equity_premium"), help_of("premium_rate"), help_of("max_cash"), "bt")
+        with st.container(border=True):
+            st.markdown("**2 · Period and comparison** — when, how often, against what")
+            c = st.columns(4)
+            split = c[0].selectbox("Period", ["test", "valid"], help=help_of("split"))
+            periods = {"last year (252 days)": 252, "whole period": 0, "last 6 months (126 days)": 126,
+                       "last 3 months (63 days)": 63}
+            last_days = periods[c[1].selectbox("Backtest", list(periods), help=help_of("last_days"))]
+            frequencies = {"monthly (21 days)": 21, "weekly (5 days)": 5, "daily": 1, "quarterly (63 days)": 63}
+            rebalance_every = frequencies[c[2].selectbox("Rebalance", list(frequencies),
+                                                         help=help_of("rebalance_every"))]
+            benchmark_choice = c[3].multiselect("Compare with (benchmarks)", available,
+                                                default=[t for t in ("SPY", "URTH") if t in available],
+                                                help=help_of("benchmarks") + ". SPY is always added when saved.")
 
-        method = st.radio("Method", ["deterministic", "probabilistic"], horizontal=True, help=help_of("method"),
-                          index=0)
-        c = st.columns(4)
-        max_vol = c[0].number_input("Max volatility (annual, deterministic)", 0.01, 1.0, defaults.max_volatility,
-                                    format="%.2f", help=help_of("max_volatility"))
-        max_cvar = c[1].number_input("Max loss in worst 5% per holding period (probabilistic)", 0.002, 0.5,
-                                     defaults.max_cvar, format="%.3f",
-                                     help=help_of("max_cvar") + ". Scale it with the rebalancing: ~3% for weekly, "
-                                          "~6-8% for monthly is comparable to 20% annual volatility.")
-        vol_model = c[2].selectbox("Volatility and tails from (probabilistic)", with_distribution or ["(none)"],
-                                   format_func=lambda m: ui.distribution_label(m, distribution_nll, with_distribution),
-                                   help=help_of("vol_model") + ". " + ui.DISTRIBUTION_CHOICE_HELP)
-        mean_options = ["blended scores"] + [m for m in with_distribution if m in ("gru_t", "factorvae", "chronos")]
-        mean_model = c[3].selectbox("Expected returns from (probabilistic)", mean_options, help=help_of("mean_model"))
-        c = st.columns(4)
-        max_weight = c[0].number_input("Max weight per stock", 0.01, 1.0, defaults.max_weight, format="%.2f",
-                                       help=help_of("max_weight"))
-        candidates = c[1].number_input("Stocks considered", 10, 2000, defaults.candidates, step=50,
-                                       help=help_of("candidates"))
-        risk_model = c[2].selectbox("Co-movement from", ["pca", *(["factorvae"] if has_factorvae else [])],
-                                    help=help_of("risk_model"))
-        weighting = {"ic": "by validation skill", "equal": "equally"}
-        blend_weights = c[2].selectbox("Weigh the models", list(weighting), format_func=weighting.get,
-                                       help=help_of("blend_weights"))
-        with c[3]:
+        with st.container(border=True):
+            st.markdown("**3 · Money, costs and interest** — filled in by the broker above")
+            c = st.columns(4)
+            budget = c[0].number_input("Start with (money)", 100.0, 1e9, defaults.budget, step=1000.0,
+                                       help=help_of("budget"))
+            cost_bps = c[1].number_input("Cost (bps of trade value)", 0.0, 200.0,
+                                         float(preset.get("cost_bps", defaults.cost_bps)),
+                                         help=help_of("cost_bps") + ". 10 bps = 0.1%.")
+            fee = c[2].number_input("Fixed fee per trade", 0.0, 100.0, float(preset.get("fee_per_trade",
+                                                                                        defaults.fee_per_trade)),
+                                    help=help_of("fee_per_trade"))
+            min_trade = c[3].number_input("Skip trades below", 0.0, 1e6, defaults.min_trade, step=50.0,
+                                          help=help_of("min_trade"))
+            c = st.columns(4)
+            interest_modes = {"ecb": "ECB deposit rate (Trade Republic)", "fixed": "fixed rate", "none": "none"}
+            cash_interest = c[0].selectbox("Interest on cash", list(interest_modes), format_func=interest_modes.get,
+                                           index=list(interest_modes).index(preset.get("cash_interest", "none")),
+                                           help=help_of("cash_interest"))
+            cash_rate = c[1].number_input("Fixed rate (% per year)", 0.0, 20.0, 2.5, step=0.25,
+                                          help="Only used with 'fixed rate'.") / 100
+            delisting = c[2].number_input("Delisting return (%)", -100.0, 50.0, defaults.delisting_return * 100,
+                                          step=5.0, help=help_of("delisting_return")) / 100
+            with c[3]:
+                whole_shares = st.checkbox("Whole shares", defaults.whole_shares, help=help_of("whole_shares"))
+            home_currency, fx_cost = ui.currency_controls(st.columns(4), preset, help_of("home_currency"),
+                                                          help_of("fx_cost_bps"), key=f"bt_{broker}")
+
+        with st.container(border=True):
+            st.markdown("**4 · Market view and cash** — how much stocks are expected to earn versus cash")
+            equity_premium, premium_rate, max_cash = ui.growth_controls(
+                st.columns(4), help_of("equity_premium"), help_of("premium_rate"), help_of("max_cash"), "bt")
             allow_cash = st.checkbox("Allow cash", defaults.allow_cash, help=help_of("allow_cash"))
-            whole_shares = st.checkbox("Whole shares", defaults.whole_shares, help=help_of("whole_shares"))
-            confidence = st.checkbox("MC-dropout confidence", False, help=help_of("confidence"))
-        name = st.text_input("Name", "", placeholder="empty = models, method and rebalancing")
-        submitted = st.form_submit_button("▶ Run backtest", type="primary")
+
+        with st.container(border=True):
+            st.markdown(f"**5 · Risk and limits** — {method} method")
+            c = st.columns(4)
+            if probabilistic:
+                max_cvar = c[0].number_input("Max loss in worst 5% per holding period", 0.002, 0.5,
+                                             defaults.max_cvar, format="%.3f",
+                                             help=help_of("max_cvar") + ". Scale it with the rebalancing: ~3% for "
+                                                  "weekly, ~5-8% for monthly is comparable to 20% annual volatility.")
+                vol_model = c[1].selectbox("Volatility and tails from", with_distribution or ["(none)"],
+                                           format_func=lambda m: ui.distribution_label(m, distribution_nll,
+                                                                                       with_distribution),
+                                           help=help_of("vol_model") + ". " + ui.DISTRIBUTION_CHOICE_HELP)
+                mean_options = ["blended scores"] + [m for m in with_distribution
+                                                     if m in ("gru_t", "factorvae", "chronos")]
+                mean_model = c[2].selectbox("Expected returns from", mean_options,
+                                            help=help_of("mean_model") + ". Blended scores = the models in section "
+                                                 "1, chosen and weighted on validation: usually the best.")
+            else:
+                max_vol = c[0].number_input("Max volatility (annual)", 0.01, 1.0, defaults.max_volatility,
+                                            format="%.2f", help=help_of("max_volatility"))
+            risk_model = c[3].selectbox("Co-movement from", ["pca", *(["factorvae"] if has_factorvae else [])],
+                                        help=help_of("risk_model"))
+            c = st.columns(4)
+            max_weight = c[0].number_input("Max weight per stock", 0.01, 1.0, defaults.max_weight, format="%.2f",
+                                           help=help_of("max_weight") + ". Lower = one lucky or unlucky stock "
+                                                "moves the result less.")
+            candidates = c[1].number_input("Stocks considered", 10, 2000, defaults.candidates, step=50,
+                                           help=help_of("candidates") + (". The probabilistic method gets much "
+                                                                         "slower with more: 200-300 is plenty."
+                                                                         if probabilistic else ""))
+
+        c = st.columns([3, 1])
+        name = c[0].text_input("Name", "", placeholder="empty = models, method and rebalancing")
+        with c[1]:
+            st.write("")
+            submitted = st.form_submit_button("▶ Run backtest", type="primary", use_container_width=True)
 
     if submitted:
         name = name.strip() or (f"auto_{method[:5]}_{rebalance_every}d" if auto_select else

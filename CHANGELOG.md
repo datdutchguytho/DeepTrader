@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.10
+
+- Fixed: since 0.6.7 the backtest's Progress panel no longer refreshed itself, so a started backtest looked like nothing was happening until the page reloaded. It refreshes every 2 seconds again (a test guards this), and a new backtest is listed at once.
+- New backtest settings in five sections: 1 Models, 2 Period and comparison, 3 Money, costs and interest, 4 Market view and cash, 5 Risk and limits. Broker and Method sit above them; section 5 only shows the settings of the chosen method.
+
 ## 0.6.9
 
 - Strategy Backtest → Results → *In money* → **How much of this is luck?**: the return without the best day and without the best 5 days, the best day with the stock that moved the portfolio most, and the stocks that made and lost the most money. A warning when one day carries more than 30% of the growth, when one stock made more than 30% of the profit, or when the result falls behind SPY without its 5 best days. Works for older backtests too (the stock names only for backtests run with this version).

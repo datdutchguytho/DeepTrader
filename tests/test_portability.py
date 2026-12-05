@@ -111,3 +111,15 @@ def test_backtest_time_left():
     measured = {"done": 4, "total": 10, "elapsed": 40, "per_step": 10.0, "estimate": 1000, "updated": 100}
     assert seconds_left(measured, now=105) == 55
     assert seconds_left(measured, now=1000) == 0
+
+
+def test_progress_panels_refresh_themselves():
+    """The live progress panels must stay decorated with st.fragment(run_every=...): without it a
+    started run looks like nothing is happening until the page reloads."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app" / "pages"
+    tree = ast.parse((root / "6_Strategy_Backtest.py").read_text(encoding="utf-8"))
+    panel = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "progress_panel")
+    assert any("fragment" in ast.unparse(d) and "run_every" in ast.unparse(d) for d in panel.decorator_list)
