@@ -260,7 +260,7 @@ bought and held).
 | `cash_interest`, `cash_rate` | none / ECB with the Trade Republic preset | Cash return; stocks must beat it |
 | `whole_shares` | on | Round down to whole shares |
 | `risk_model` | pca | Or FactorVAE's factors |
-| `vol_model`, `mean_model` | – | Probabilistic: where volatility/tails and means come from |
+| `vol_model`, `mean_model` | – | Probabilistic: where volatility/tails and means come from. Empty `vol_model` = the distribution model with the lowest validation NLL (the dashboard pre-selects it too) |
 
 ### 11. Known weaknesses of the current method
 

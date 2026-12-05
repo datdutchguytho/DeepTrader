@@ -32,8 +32,7 @@ done = status[status["state"] == "done"]["model"].tolist() if not status.empty e
 if not done:
     st.info("This experiment has no finished models yet.")
     st.stop()
-with_distribution = loaders.distribution_leaderboard(exp_dir, "test")
-with_distribution = with_distribution["Model"].tolist() if not with_distribution.empty else []
+with_distribution, distribution_nll = loaders.distribution_models_by_validation(exp_dir)
 has_factorvae = (exp_dir / "factorvae" / "test_risk_extras.npz").exists()
 rankers = [m for m in done if m not in ("ewma_vol", "garch")]
 
@@ -212,8 +211,8 @@ with tab_new:
                                      help=help_of("max_cvar") + ". Scale it with the rebalancing: ~3% for weekly, "
                                           "~6-8% for monthly is comparable to 20% annual volatility.")
         vol_model = c[2].selectbox("Volatility and tails from (probabilistic)", with_distribution or ["(none)"],
-                                   help=help_of("vol_model"),
-                                   index=with_distribution.index("garch") if "garch" in with_distribution else 0)
+                                   format_func=lambda m: ui.distribution_label(m, distribution_nll, with_distribution),
+                                   help=help_of("vol_model") + ". " + ui.DISTRIBUTION_CHOICE_HELP)
         mean_options = ["blended scores"] + [m for m in with_distribution if m in ("gru_t", "factorvae", "chronos")]
         mean_model = c[3].selectbox("Expected returns from (probabilistic)", mean_options, help=help_of("mean_model"))
         c = st.columns(4)

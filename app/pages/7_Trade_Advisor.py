@@ -26,7 +26,9 @@ if exp_dir is None:
 
 status = loaders.run_status(exp_dir)
 done = status[status["state"] == "done"]["model"].tolist() if not status.empty else []
-distribution_models = [m for m in done if (exp_dir / m / "test_distribution.parquet").exists()]
+ranked_distribution, distribution_nll = loaders.distribution_models_by_validation(exp_dir)
+distribution_models = [m for m in ranked_distribution if m in done] + \
+    [m for m in done if m not in ranked_distribution and (exp_dir / m / "test_distribution.parquet").exists()]
 rankers = [m for m in done if m not in ("ewma_vol", "garch", "random")]
 if not rankers:
     st.info("This experiment has no finished ranking models yet.")
@@ -117,8 +119,9 @@ if method == "probabilistic":
                  "(configs/probabilistic.yaml).")
         st.stop()
     c = st.columns(3)
-    vol_model = c[0].selectbox("Volatility and tails from", distribution_models, help=spec["vol_model"],
-                               index=distribution_models.index("garch") if "garch" in distribution_models else 0)
+    vol_model = c[0].selectbox("Volatility and tails from", distribution_models,
+                               format_func=lambda m: ui.distribution_label(m, distribution_nll, distribution_models),
+                               help=spec["vol_model"] + ". " + ui.DISTRIBUTION_CHOICE_HELP)
     mean_options = ["blended scores"] + [m for m in distribution_models if m in ("gru_t", "factorvae", "chronos")]
     mean_model = c[1].selectbox("Expected returns from", mean_options, help=spec["mean_model"])
     mean_model = "" if mean_model == "blended scores" else mean_model

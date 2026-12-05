@@ -32,7 +32,7 @@ including the probability that switching beats holding after costs.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import cvxpy as cp
@@ -213,6 +213,21 @@ def _splits_with_predictions(exp_dir: Path, model: str, wanted: list[str]) -> li
     return [split for split in wanted if split in present]
 
 
+def best_distribution_model(exp_dir: Path) -> str:
+    """The distribution model with the lowest validation NLL in this experiment ('' if none)."""
+    import json
+
+    scores = {}
+    for summary in Path(exp_dir).glob("*/summary.json"):
+        try:
+            nll = json.loads(summary.read_text(encoding="utf-8"))["valid"]["distribution"]["nll"]
+        except (KeyError, TypeError, ValueError, OSError):
+            continue
+        if (summary.parent / "test_distribution.parquet").exists() and np.isfinite(nll):
+            scores[summary.parent.name] = float(nll)
+    return min(scores, key=scores.get) if scores else ""
+
+
 def _distribution_tables(exp_dir: Path, model: str, splits: list[str]) -> dict[str, pd.DataFrame]:
     """loc, std and df of a distribution model as (date x ticker) tables over the given splits."""
     frames = [pd.read_parquet(exp_dir / model / f"{split}_distribution.parquet") for split in splits
@@ -276,6 +291,10 @@ class Context:
         self.ic_next_day, self.cumulative_ic = float(ic[0]), max(float(ic.sum()), 0.0)
 
         probabilistic = s.method == "probabilistic"
+        if probabilistic and not s.vol_model:   # not chosen: the best on the validation period
+            best = best_distribution_model(self.exp_dir)
+            if best:
+                self.s = s = replace(s, vol_model=best)
         self.vol_tables = _distribution_tables(self.exp_dir, s.vol_model, splits) \
             if probabilistic and s.vol_model else None
         self.mean_tables, self.persistence = None, 0.0

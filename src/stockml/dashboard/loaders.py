@@ -144,6 +144,17 @@ def distribution_leaderboard(exp_dir: Path, split: str = "test") -> pd.DataFrame
     return frame.sort_values("NLL").reset_index(drop=True) if len(frame) else frame
 
 
+def distribution_models_by_validation(exp_dir: Path) -> tuple[list[str], dict[str, float]]:
+    """Models that forecast a distribution, best first by validation NLL (lower = better), and
+    their validation NLL. Chosen on validation, like the ranking models: the test period stays
+    untouched. Models without a validation score come last."""
+    ranked = distribution_leaderboard(exp_dir, "valid")
+    scores = dict(zip(ranked["Model"], ranked["NLL"])) if len(ranked) else {}
+    tested = distribution_leaderboard(exp_dir, "test")
+    rest = [m for m in (tested["Model"].tolist() if len(tested) else []) if m not in scores]
+    return list(scores) + rest, scores
+
+
 def list_portfolios(exp_dir: Path) -> list[str]:
     root = exp_dir / "portfolios"
     if not root.exists():

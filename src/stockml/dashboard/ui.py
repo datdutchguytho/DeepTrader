@@ -160,3 +160,16 @@ def growth_controls(columns, help_premium: str, help_rate: str, help_cash: str, 
                                              "5 = stay at least 95% invested (the risk limit is relaxed if needed)."
                                         ) / 100
     return mode, rate, most_cash
+
+
+DISTRIBUTION_CHOICE_HELP = ("Listed best first by their score on the validation period: the negative log-likelihood "
+                            "of what really happened under each model's forecast distribution (lower = the spread "
+                            "and the fat tails fitted better). The first is the default.")
+
+
+def distribution_label(model: str, nll: dict, ordered: list[str]) -> str:
+    """'gru_t · best on validation (NLL -2.901)' for the risk-model pickers."""
+    if model not in nll:
+        return f"{model} · no validation score"
+    best = ordered and ordered[0] == model
+    return f"{model} · {'best on validation, ' if best else ''}NLL {nll[model]:.3f}"

@@ -647,3 +647,24 @@ def test_equity_premium_and_cash_cap_keep_money_invested(experiment):
     edge_only = market.mu - market.premium * market.horizon
     expected = (edge_only + market.premium * 63) @ (fixed.weights * fixed_result["capital"]) - fixed.cost
     assert long[:, -1].mean() == pytest.approx(expected, rel=0.25, abs=60)
+
+
+def test_risk_model_defaults_to_the_best_on_validation(experiment):
+    """Not garch by name: the distribution model with the lowest validation NLL."""
+    import json
+
+    from stockml.dashboard.loaders import distribution_models_by_validation
+    from stockml.portfolio.advisor import AdvisorSettings, Context, best_distribution_model
+
+    scores = {}
+    for summary in experiment.glob("*/summary.json"):
+        nll = (json.loads(summary.read_text(encoding="utf-8")).get("valid") or {}).get("distribution", {}).get("nll")
+        if nll is not None:
+            scores[summary.parent.name] = nll
+    assert scores, "the fixture should train at least one distribution model"
+    best = min(scores, key=scores.get)
+    assert best_distribution_model(experiment) == best
+    ordered, nll = distribution_models_by_validation(experiment)
+    assert ordered[0] == best and nll[best] == scores[best]
+    context = Context(experiment, AdvisorSettings(models=["reversal"], method="probabilistic"))
+    assert context.s.vol_model == best

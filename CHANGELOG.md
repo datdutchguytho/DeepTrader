@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6
+
+- The risk model ("Volatility and tails from") is no longer garch by default: both the Strategy Backtest and the Trade Advisor list the distribution models best first by their validation NLL and pick the best one, with each model's score shown in the picker. The engine does the same when `vol_model` is left empty. The test period stays untouched.
+
 ## 0.6.5 (2026-12-05)
 
 * **Backtest time estimate**: before starting a backtest that may take more than two hours, the
