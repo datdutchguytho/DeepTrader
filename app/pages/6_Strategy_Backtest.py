@@ -15,7 +15,7 @@ from stockml.timefmt import format_duration
 from stockml.data import benchmarks as bench
 from stockml.dashboard import ui
 from stockml.dashboard.ui import frame, page_setup, pick_experiment, scale_picker, show
-from stockml.portfolio.backtest import seconds_left, write_progress
+from stockml.portfolio.backtest import ALWAYS_COMPARE, benchmark_in_money, seconds_left, write_progress
 from stockml.portfolio import overfitting
 from stockml.portfolio.config import PortfolioConfig, estimated_seconds
 from stockml.portfolio.rates import BROKERS
@@ -531,6 +531,30 @@ with tab_results:
         c[1].metric("Average positions", f"{e['average_positions']:.0f}")
         c[2].metric("Predicted volatility", f"{e['predicted_volatility']:.1%}")
         c[3].metric("Realised volatility", f"{e['realised_volatility']:.1%}")
+        spy = benchmark_in_money(daily, ALWAYS_COMPARE, e["start_value"], config.get("home_currency", ""),
+                                 config.get("stock_currency", "USD"))
+        if spy is None:
+            st.caption(f"Save **{ALWAYS_COMPARE}** on the Data page → 📏 Benchmarks to see how this compares with "
+                       "simply buying the S&P 500.")
+        else:
+            years = max(len(spy) / 252, 1 / 252)
+            mine, theirs = e["end_value"] / e["start_value"], float(spy.iloc[-1]) / e["start_value"]
+            c = st.columns(4)
+            c[0].metric(f"Same money in {ALWAYS_COMPARE} (S&P 500)", f"{spy.iloc[-1]:,.0f}",
+                        f"{theirs - 1:+.1%} from {e['start_value']:,.0f}",
+                        help="The start money put in the S&P 500 ETF on the first day and held, no trades; "
+                             "in the same currency as the portfolio.")
+            c[1].metric(f"Difference with {ALWAYS_COMPARE}", f"{e['end_value'] - spy.iloc[-1]:+,.0f}",
+                        f"{(mine - theirs) * 100:+.1f} percentage points",
+                        help="End value of this portfolio minus the same money in SPY. Positive = beat it.")
+            c[2].metric("Difference per year", f"{(mine ** (1 / years) - theirs ** (1 / years)) * 100:+.1f} pp",
+                        help="Yearly growth of the portfolio minus that of SPY (compounded).")
+            mine_path = daily[f"{who}_net"] if f"{who}_net" in daily else None
+            if mine_path is not None:
+                ahead = float((e["start_value"] * (1 + mine_path).cumprod().to_numpy() > spy.to_numpy()).mean())
+                c[3].metric(f"Days ahead of {ALWAYS_COMPARE}", f"{ahead:.0%}",
+                            help="Share of the days on which this portfolio was worth more than the same money "
+                                 "in SPY (before interest on cash).")
 
     # ---------------------------------------------------------------- charts --
     st.markdown("#### Charts")

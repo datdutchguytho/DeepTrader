@@ -668,3 +668,24 @@ def test_risk_model_defaults_to_the_best_on_validation(experiment):
     assert ordered[0] == best and nll[best] == scores[best]
     context = Context(experiment, AdvisorSettings(models=["reversal"], method="probabilistic"))
     assert context.s.vol_model == best
+
+
+def test_in_money_against_spy(tmp_path, monkeypatch):
+    """Same start money in SPY, from the backtest's column or from the saved prices."""
+    import numpy as np
+    import pandas as pd
+
+    from stockml.data import benchmarks
+    from stockml.portfolio.backtest import benchmark_in_money
+
+    monkeypatch.setattr(benchmarks, "BENCHMARKS_DIR", tmp_path)
+    dates = pd.bdate_range("2020-01-01", periods=6)
+    daily = pd.DataFrame({"date": dates})
+    assert benchmark_in_money(daily, "SPY", 1000) is None          # not saved: nothing to compare
+    prices = pd.DataFrame({"date": pd.bdate_range("2019-12-01", periods=40)})
+    prices["close"] = 100 * 1.01 ** np.arange(len(prices))
+    benchmarks.save_benchmark("SPY", prices, "test")
+    value = benchmark_in_money(daily, "SPY", 1000)
+    assert len(value) == 6 and abs(value.iloc[-1] - 1000 * 1.01 ** 6) < 1e-6
+    daily["SPY_net"] = 0.02                                        # the backtest's own column wins
+    assert abs(benchmark_in_money(daily, "SPY", 1000).iloc[-1] - 1000 * 1.02 ** 6) < 1e-6

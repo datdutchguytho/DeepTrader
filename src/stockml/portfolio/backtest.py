@@ -102,6 +102,35 @@ def relative(portfolio: pd.Series, benchmark: pd.Series) -> dict[str, float]:
     }
 
 
+ALWAYS_COMPARE = "SPY"   # every backtest is compared with the S&P 500 when its prices are saved
+
+
+def has_benchmark(ticker: str) -> bool:
+    from stockml.data.benchmarks import _path
+
+    return _path(ticker).exists()
+
+
+def benchmark_in_money(daily: pd.DataFrame, ticker: str, start_value: float, home: str = "",
+                       stock: str = "USD") -> pd.Series | None:
+    """Value of ``start_value`` put in the benchmark on the first day, day by day (in your currency,
+    like the portfolio), or None if its prices are not saved or do not cover the period. Uses the
+    backtest's own column when it has one, so older backtests without it get it too."""
+    column = f"{ticker.upper()}_net"
+    if column in daily:
+        returns = daily[column]
+    else:
+        if not has_benchmark(ticker):
+            return None
+        copy = daily[["date"]].copy()
+        try:
+            add_benchmarks(copy, [ticker], home, stock)
+        except (ValueError, OSError):
+            return None
+        returns = copy[column]
+    return pd.Series(start_value * np.cumprod(1 + returns.to_numpy(dtype=float)), index=pd.DatetimeIndex(daily["date"]))
+
+
 def add_benchmarks(daily: pd.DataFrame, tickers: list[str], home: str = "", stock: str = "USD") -> list[str]:
     """Add each benchmark's return (``<TICKER>_net`` = ``_gross``, no trading) to ``daily``.
 
@@ -412,6 +441,11 @@ def run_portfolio(exp_dir: Path, cfg: PortfolioConfig) -> Path:
     names += list(books)
 
     benchmarks = add_benchmarks(daily, cfg.benchmarks, cfg.home_currency, cfg.stock_currency)
+    if ALWAYS_COMPARE not in benchmarks and has_benchmark(ALWAYS_COMPARE):   # always next to the S&P 500
+        try:
+            benchmarks += add_benchmarks(daily, [ALWAYS_COMPARE], cfg.home_currency, cfg.stock_currency)
+        except (ValueError, OSError) as e:
+            print(f"  note: not compared with {ALWAYS_COMPARE}: {e}", flush=True)
     daily.to_parquet(out / "daily.parquet")
     calibration = pd.DataFrame([{**f, "portfolio": name} for name, rows in forecasts.items() for f in rows])
     calibration.to_parquet(out / "calibration.parquet")

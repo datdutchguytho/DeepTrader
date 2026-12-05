@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.8
+
+- Strategy Backtest → Results → *In money*: a row against the S&P 500 for the chosen portfolio: the same start money in SPY, the difference in money and in percentage points, the difference per year, and the share of days the portfolio was ahead. Older backtests get it too (from the saved SPY prices, in your currency).
+- Every new backtest is compared with SPY when its prices are saved on the Data page, even if it isn't ticked under *Compare with*.
+
 ## 0.6.7
 
 - Running backtests show the time left and when they will finish ("about 1 h 20 min left, done around 13:05"). After the first 3 decisions the pace is measured (time per decision so far × decisions left); before that the rough estimate from the settings stands in, marked as such.
